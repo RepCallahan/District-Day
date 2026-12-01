@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>District Day Planner</title>
+<link rel="stylesheet" href="./css/office-hub-app.css">
+<link rel="stylesheet" href="./css/office-hub-timeoff.css">
+<link rel="stylesheet" href="./css/planner.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar" aria-label="Sections">
+    <div class="sidebar-brand">
+      <img class="sidebar-logo" src="./img/wi-seal.png" width="192" height="200" alt="Wisconsin state seal">
+      <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> District Day Planner</span>
+    </div>
+    <nav class="sidebar-nav">
+      <button type="button" class="nav-btn is-active" data-section="plan" aria-current="page">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Plan day</button>
+      <button type="button" class="nav-btn" data-section="itin">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></svg>Itinerary</button>
+      <button type="button" class="nav-btn" data-section="settings">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</button>
+    </nav>
+    <div class="sidebar-foot"><span class="to-scope"><span class="badge off" id="sync-pill">Loading…</span></span><div class="sidebar-ver sync">District Day · Callahan Office</div></div>
+  </aside>
+
+  <main class="app-main to-scope" id="main">
+    <section class="app-section" data-section-panel="plan">
+      <div id="plan-list">
+        <div class="page-head">
+          <div><h1>Plan day</h1><p class="page-sub" id="plan-sub">Open or edit a saved day to add meetings and breaks, then Save or Finalize.</p></div>
+          <div class="head-actions">
+            <button type="button" class="ghost" id="btn-sample1">Sample: district day</button>
+            <button type="button" class="ghost" id="btn-sample2">Sample: Madison day</button>
+            <button type="button" class="ghost" id="btn-reload">Reload from Google</button>
+            <button type="button" class="primary" id="btn-new">+ New day</button>
+          </div>
+        </div>
+        <div class="list" id="days-list"></div>
+      </div>
+      <div id="plan-editor" hidden>
+      <div class="page-head">
+        <div><h1>Plan day</h1><p class="page-sub" id="edit-sub"></p></div>
+        <div class="head-actions">
+          <button type="button" class="primary" id="btn-save-day">Save</button>
+          <button type="button" class="primary" id="btn-fin-plan">Finalize Day</button>
+        </div>
+      </div>
+      <div class="plan-grid">
+        <div class="stack">
+          <div class="card">
+            <h2>The day</h2>
+            <div class="grid3" style="grid-template-columns:1fr 1.4fr 1.4fr">
+              <div class="field"><label>Date</label><input type="date" id="f-date"></div>
+              <div class="field"><label>Day label <span class="opt">optional</span></label><input type="text" id="f-title" placeholder="e.g. Marathon County swing"></div>
+              <div class="field"><label>Prepared by <span class="opt">shown on the clerk PDF</span></label><input type="text" id="f-prep" placeholder="Staff name"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Start from</h2><div id="start-pick"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Meetings</h2><button type="button" class="primary" id="btn-add">+ Add meeting</button></div>
+            <div class="list" id="meetings"></div>
+          </div>
+          <div class="card">
+            <h2>End at</h2><div id="end-pick"></div>
+          </div>
+          <div class="card">
+            <h2>Vehicle</h2>
+            <div class="chips"><button type="button" class="chip" data-veh="tesla">Tesla (2026 Model Y)</button><button type="button" class="chip" data-veh="gas">Gas car</button></div>
+            <p class="muted small-note" id="veh-note"></p>
+            <div class="grid2" id="tesla-opts" style="margin-top:10px"><div class="field"><label>Battery % when leaving</label><input type="number" id="f-soc" min="10" max="100"></div></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Lunch and breaks</h2>
+              <div class="row-actions" style="margin:0">
+                <button type="button" class="ghost" id="btn-add-lunch">+ Lunch</button>
+                <button type="button" class="ghost" id="btn-add-break">+ Break</button>
+              </div>
+            </div>
+            <p class="muted small-note" style="margin-top:0">A lunch or break holds time between meetings so leave times and the next arrival shift. Optional location is routed if it can be found. Breaks appear on the staff sheet and calendar file, not on the clerk PDF.</p>
+            <div class="list" id="breaks"></div>
+          </div>
+        </div>
+        <div class="side">
+          <div class="card" id="summary"><h2>Day summary</h2><p class="muted" id="sum-state">Calculating…</p></div>
+          <div class="card" id="plan-fin"></div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <section class="app-section" data-section-panel="itin" hidden>
+      <div class="page-head"><div><h1>Itinerary</h1><p class="page-sub" id="itin-sub"></p></div></div>
+      <div id="itin-body" class="stack"></div>
+    </section>
+
+
+    <section class="app-section" data-section-panel="settings" hidden>
+      <div class="page-head"><div><h1>Settings</h1><p class="page-sub">Assumptions behind the estimates. Changes apply to the day you are planning right away.</p></div></div>
+      <div class="card"><h2>Tesla and routing assumptions</h2><div class="grid2" id="set-fields"></div>
+        <label class="check" style="margin-top:14px"><input type="checkbox" id="set-ccs"><span>Allow CCS-only chargers (the Model Y needs the CCS1 adapter). Off = only Tesla/NACS-connector chargers.</span></label></div>
+      <div class="card"><h2>Charger data</h2><p class="muted" id="set-data"></p><p class="muted small-note">Only DC fast chargers are used. Level 1 and Level 2 are excluded. QuikTrip does not operate in Wisconsin; the Kwik Trip DC fast chargers (including Plover) are in the data. PlugShare has no free public API, so it is not queried live.</p></div>
+      <div class="card"><h2>Google storage</h2>
+        <p class="muted small-note">Paste the Web App URL from the District Day Apps Script. It is saved on this Trello board (or in this browser if you open the planner outside Trello). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
+        <div class="field"><label for="script-url">Apps Script Web App URL</label><input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+        <p class="muted small-note" id="script-status">Not connected yet.</p>
+        <div class="row-actions"><button type="button" class="primary" id="btn-connect">Save and connect</button></div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="clerk-sheet"></div>
+<script src="https://p.trellocdn.com/power-up.min.js"></script>
+<script src="./js/jspdf.umd.min.js"></script>
+<script src="./js/chargers-data.js"></script>
+<script src="./js/seal-data.js"></script>
+<script src="./js/engine.js"></script>
+<script src="./js/store.js"></script>
+<script src="./js/store-google.js"></script>
+<script src="./js/ics.js"></script>
+<script src="./js/pdf.js"></script>
+<script src="./js/app.js"></script>
+</body>
+</html>

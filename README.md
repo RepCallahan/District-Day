@@ -1,0 +1,30 @@
+# District Day Planner (Trello Power-Up, v1)
+
+Plan a day of district meetings and travel for Rep. Callahan, AD35. This folder is meant for a **new** GitHub repository (`repcallahan/District-Day` is the recommendation) and GitHub Pages. It is not part of the Office-Budget repo.
+
+The matching Apps Script is a **separate** file: `District-Day-Script-v1.gs` (with `District-Day-Script-v1-appsscript.json`). Create its own Apps Script project. Do not paste it into the Office Hub or Office Budget script.
+
+A short setup guide is in `District-Day-Setup-v1.md` / `.pdf` (same folder as this zip, or next to it when you unpack the install package).
+
+## What this Power-Up does
+
+- Plan Day is a list of saved days. Open / Edit a day, then Save to return to the list.
+- Meetings (title, description, what to wear, address, arrive-by, duration, staff-only notes) and lunch or other breaks (type, start time or after a meeting, duration, optional location or note).
+- Start and end: Home (N9048 Fox Farm Road, Tripoli, WI 54564, pin 45.4434, −90.0220) or the American Center park and ride.
+- Vehicle default is **Gas car**. Tesla (2026 Model Y) is the other option and adds only real DC fast charging stops.
+- Finalize is available any time. It builds a clerk PDF (time, title, description, location only — no breaks), a staff itinerary PDF (everything, including breaks, drives, chargers, attire, and notes), and a calendar file (America/Chicago). When Google storage is connected, the finalized day is also written to the script’s Sheet and the files are saved in Drive under `District Day/YYYY/date/`.
+
+## What is not in these files
+
+- No Trello key or token. Do not add one. The Power-Up runs inside Trello and does not need them.
+- The Apps Script Web App URL is pasted in Settings and stored on the Trello board (board-shared pluginData). It is not in the code.
+- No email sending.
+- The Office Hub phone app is Phase 2. This script already has the phone-ready endpoints (finalized-day feed, read-only day fetch, arrival check-ins, and a Time Off contract stub).
+
+## Files
+
+- `index.html` — Trello iframe connector (this is the URL you give Trello).
+- `planner.html` — the planner (opens from the District Day board button).
+- `settings.html` — Power-Up Settings popup (paste the Web App URL).
+- `manifest.json` — name, icon, and capabilities for Trello admin.
+- `css/`, `js/`, `img/` — Office Hub family styling, routing engine, PDFs, and icons.

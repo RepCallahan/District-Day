@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>District Day settings</title>
+  <link rel="stylesheet" href="./css/office-hub-app.css">
+  <script src="https://p.trellocdn.com/power-up.min.js"></script>
+  <style>
+    body { margin: 0; background: #fff; padding: 14px 16px 18px; }
+    .field { margin: 0 0 12px; }
+    .note { font-size: 12.5px; color: var(--muted); margin: 0 0 12px; }
+    .status { font-size: 13px; margin: 8px 0 0; min-height: 1.2em; }
+    .status.bad { color: var(--red); }
+    .status.ok { color: #047857; }
+  </style>
+</head>
+<body>
+  <p class="note">Paste the Web App URL from your District Day Apps Script deployment. It is saved on this Trello board (shared with board members). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
+  <div class="field">
+    <label for="script-url">Apps Script Web App URL</label>
+    <input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+  </div>
+  <p class="note" id="current"></p>
+  <button type="button" class="primary" id="save">Save and connect</button>
+  <p class="status" id="status"></p>
+  <script src="./js/store-google.js"></script>
+  <script>
+    (function () {
+      var t = TrelloPowerUp.iframe();
+      var G = window.DDPGoogle;
+      var status = document.getElementById('status');
+      function setStatus(msg, ok) {
+        status.textContent = msg || '';
+        status.className = 'status' + (msg ? (ok ? ' ok' : ' bad') : '');
+      }
+      G.getConfig(t).then(function (cfg) {
+        if (cfg && cfg.u) {
+          document.getElementById('script-url').value = cfg.u;
+          document.getElementById('current').textContent = cfg.on
+            ? 'Connected to ' + G.maskUrl(cfg.u) + '.'
+            : 'A URL is saved but not yet connected.';
+        }
+      });
+      document.getElementById('save').addEventListener('click', function () {
+        var url = document.getElementById('script-url').value;
+        setStatus('Connecting…', true);
+        G.connect(t, url).then(function () {
+          setStatus('Connected. You can close this and open District Day.', true);
+          document.getElementById('current').textContent = 'Connected to ' + G.maskUrl(url) + '.';
+          try { t.sizeTo('body'); } catch (e) {}
+        }, function (err) {
+          var msg = {
+            BAD_URL: 'That does not look like an Apps Script Web App URL. It should end in /exec.',
+            NETWORK: 'Could not reach the script. Check the URL and that the Web App is deployed.',
+            TIMEOUT: 'The script did not answer in time. Try again.',
+            BAD_SECRET: 'This board’s access key was refused. Run setup() again only if you were told to reset access.',
+            CONFIG_SAVE: 'Trello could not save the setting on this board.',
+            BAD_RESPONSE: 'The script answered, but not in the expected way. Confirm you pasted the District Day script and deployed it as a Web App.'
+          };
+          setStatus(msg[err && err.code] || ('Could not connect (' + ((err && err.code) || 'error') + ').'), false);
+        });
+      });
+      t.render(function () { try { t.sizeTo('body'); } catch (e) {} });
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "District Day Planner",
+  "description": "Plan a day of district meetings and travel for Rep. Callahan, AD35. Saves drafts to a dedicated Google Apps Script project and finalizes a clerk PDF, staff itinerary PDF, and calendar file.",
+  "author": "Callahan Office",
+  "shortName": "District Day",
+  "capabilities": ["board-buttons", "show-settings"],
+  "iframeConnectorUrl": "./index.html",
+  "icon": {
+    "url": "./img/icon-192.png"
+  },
+  "notes": "Register this Power-Up in Trello admin. Set the iframe connector to this site’s index.html (GitHub Pages URL). Enable Board buttons and Show settings. Do not put a Trello key or token in this repository. Paste the Apps Script Web App URL in Power-Up Settings after you deploy the script."
+}
