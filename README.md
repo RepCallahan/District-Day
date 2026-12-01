@@ -1,4 +1,10 @@
-# District Day Planner (Trello Power-Up, v1)
+# District Day Planner (Trello Power-Up, v3)
+
+Status in the lower left: **Saved to Google** when the Apps Script is connected; **Not connected — saved in this browser only** (with a Settings link) until you paste the Web App URL. The revision number stays internal and is not shown.
+
+Once the Web App URL is connected, Settings shows only **Connected to Google** and a **Change connection** button. Changing the URL requires a confirmation and does not take effect until a new URL is saved successfully. The URL itself is not shown.
+
+The Power-Up icon is a clean car glyph in navy `#1b365d` (no burgundy). In Trello admin, paste `https://repcallahan.github.io/District-Day/img/icon-192.png`. The board button uses the same glyph (navy on light boards, white on dark boards) from `img/icon.svg`.
 
 Plan a day of district meetings and travel for Rep. Callahan, AD35. This folder is meant for a **new** GitHub repository (`repcallahan/District-Day` is the recommendation) and GitHub Pages. It is not part of the Office-Budget repo.
 

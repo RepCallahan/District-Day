@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>District Day settings</title>
-  <link rel="stylesheet" href="./css/office-hub-app.css">
+  <link rel="stylesheet" href="./css/office-hub-app.css?v=3">
   <script src="https://p.trellocdn.com/power-up.min.js"></script>
   <style>
     body { margin: 0; background: #fff; padding: 14px 16px 18px; }
@@ -16,39 +16,65 @@
   </style>
 </head>
 <body>
-  <p class="note">Paste the Web App URL from your District Day Apps Script deployment. It is saved on this Trello board (shared with board members). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
-  <div class="field">
-    <label for="script-url">Apps Script Web App URL</label>
-    <input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+  <div id="script-locked" hidden>
+    <p><span class="badge ok">Connected to Google</span></p>
+    <div class="row-actions"><button type="button" class="ghost" id="btn-change-connection">Change connection</button></div>
   </div>
-  <p class="note" id="current"></p>
-  <button type="button" class="primary" id="save">Save and connect</button>
-  <p class="status" id="status"></p>
-  <script src="./js/store-google.js"></script>
+  <div id="script-edit">
+    <p class="note">Paste the Web App URL from your District Day Apps Script deployment. It is saved on this Trello board (shared with board members). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
+    <p class="note" id="script-edit-note" hidden>The current connection stays in place until a new URL is saved successfully.</p>
+    <div class="field">
+      <label for="script-url">Apps Script Web App URL</label>
+      <input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    </div>
+    <button type="button" class="primary" id="save">Save and connect</button>
+    <p class="status" id="status"></p>
+  </div>
+  <script src="./js/store-google.js?v=3"></script>
   <script>
     (function () {
       var t = TrelloPowerUp.iframe();
       var G = window.DDPGoogle;
+      var unlocked = false;
       var status = document.getElementById('status');
       function setStatus(msg, ok) {
+        if (!status) return;
         status.textContent = msg || '';
         status.className = 'status' + (msg ? (ok ? ' ok' : ' bad') : '');
       }
-      G.getConfig(t).then(function (cfg) {
-        if (cfg && cfg.u) {
-          document.getElementById('script-url').value = cfg.u;
-          document.getElementById('current').textContent = cfg.on
-            ? 'Connected to ' + G.maskUrl(cfg.u) + '.'
-            : 'A URL is saved but not yet connected.';
+      function render(cfg) {
+        var connected = !!(cfg && cfg.on && cfg.u);
+        var locked = document.getElementById('script-locked');
+        var edit = document.getElementById('script-edit');
+        var note = document.getElementById('script-edit-note');
+        var input = document.getElementById('script-url');
+        if (connected && !unlocked) {
+          if (edit) edit.hidden = true;
+          if (locked) locked.hidden = false;
+          if (input) input.value = '';
+          setStatus('', true);
+        } else {
+          if (edit) edit.hidden = false;
+          if (locked) locked.hidden = true;
+          if (input) input.value = '';
+          if (note) note.hidden = !connected;
         }
+        try { t.sizeTo('body'); } catch (e) {}
+      }
+      function load() { return G.getConfig(t).then(render); }
+      load();
+      document.getElementById('btn-change-connection').addEventListener('click', function () {
+        if (!confirm('Changing this can break saving for the whole office. Continue?')) return;
+        unlocked = true;
+        G.getConfig(t).then(render);
       });
       document.getElementById('save').addEventListener('click', function () {
         var url = document.getElementById('script-url').value;
         setStatus('Connecting…', true);
         G.connect(t, url).then(function () {
+          unlocked = false;
           setStatus('Connected. You can close this and open District Day.', true);
-          document.getElementById('current').textContent = 'Connected to ' + G.maskUrl(url) + '.';
-          try { t.sizeTo('body'); } catch (e) {}
+          return load();
         }, function (err) {
           var msg = {
             BAD_URL: 'That does not look like an Apps Script Web App URL. It should end in /exec.',
@@ -59,6 +85,7 @@
             BAD_RESPONSE: 'The script answered, but not in the expected way. Confirm you pasted the District Day script and deployed it as a Web App.'
           };
           setStatus(msg[err && err.code] || ('Could not connect (' + ((err && err.code) || 'error') + ').'), false);
+          try { t.sizeTo('body'); } catch (e) {}
         });
       });
       t.render(function () { try { t.sizeTo('body'); } catch (e) {} });

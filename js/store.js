@@ -14,7 +14,7 @@
   function lsOk() { try { root.localStorage.setItem('ddp.t', '1'); root.localStorage.removeItem('ddp.t'); return true; } catch (e) { return false; } }
 
   var SimGoogle = {
-    name: 'Google storage (simulated in this browser)',
+    name: 'This browser only',
     persistent: lsOk(),
     get: function () {
       var body = lsGet(LS_BODY), rev = Number(lsGet(LS_REV)) || 0;

@@ -141,13 +141,13 @@
     url = cleanUrl(url);
     if (!isBackendUrl(url)) return Promise.reject(makeErr('BAD_URL'));
     return getConfig(t).then(function (existing) {
+      // Reuse the existing key when the URL is unchanged. Do not write a new
+      // config until the script answers, so a typo cannot disconnect the board.
       var key = (existing && existing.s && existing.u === url) ? existing.s : newSecret();
-      return setConfig(t, { u: url, s: key, on: 0 }).then(function (cfg) {
-        return request(url, { a: 'ping', app: APP }).then(function () {
-          return request(url, { a: 'claim', app: APP, k: cfg.s });
-        }).then(function () {
-          return setConfig(t, { u: url, s: cfg.s, on: 1 });
-        });
+      return request(url, { a: 'ping', app: APP }).then(function () {
+        return request(url, { a: 'claim', app: APP, k: key });
+      }).then(function () {
+        return setConfig(t, { u: url, s: key, on: 1 });
       });
     });
   }

@@ -62,10 +62,24 @@
   }
 
   /* ---------- sync badge ---------- */
+  function isLiveGoogle() {
+    var b = Store.backend && Store.backend();
+    return !!(b && typeof b.finalize === 'function');
+  }
   function setSync(s, extra) {
     var el = $('#sync-pill'); if (!el) return;
-    var t = { saving: 'Saving…', saved: 'Saved to Google (simulated) · rev ' + Store.rev(), err: 'Not saved: ' + (extra || '') }[s] || s;
-    el.textContent = t; el.className = 'badge ' + (s === 'err' ? 'bad' : s === 'saved' ? 'ok' : 'off');
+    if (s === 'err') {
+      el.textContent = 'Not saved: ' + (extra || '');
+      el.className = 'badge bad';
+      return;
+    }
+    if (!isLiveGoogle()) {
+      el.className = 'badge ovr';
+      el.innerHTML = 'Not connected — saved in this browser only · <button type="button" data-section="settings">Settings</button>';
+      return;
+    }
+    el.textContent = s === 'saving' ? 'Saving…' : 'Saved to Google';
+    el.className = 'badge ' + (s === 'saving' ? 'off' : 'ok');
   }
   Store.onChange(function (e) { if (e.error) setSync('err', e.error); else if (e.saved) { setSync('saved'); if (e.merged) toast('Merged with changes saved from another device'); renderDaysList(); } });
 
@@ -621,8 +635,8 @@
         '<div class="e-btns"><button class="primary" data-day="open">Open / Edit</button><button class="ghost" data-day="dup">Duplicate to another date</button><button class="ghost" data-day="del">Delete</button></div></div></div>';
     }).join('');
   }
-  function confirmDlg(msg, yes) {
-    var o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = '<div class="dialog small" role="dialog"><h2>Are you sure?</h2><p class="muted">' + h(msg) + '</p><div class="dialog-actions"><button class="ghost" data-x="no">Cancel</button><button class="danger" data-x="yes">Delete</button></div></div>';
+  function confirmDlg(msg, yes, yesLabel) {
+    var o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = '<div class="dialog small" role="dialog"><h2>Are you sure?</h2><p class="muted">' + h(msg) + '</p><div class="dialog-actions"><button class="ghost" data-x="no">Cancel</button><button class="danger" data-x="yes">' + h(yesLabel || 'Delete') + '</button></div></div>';
     o.addEventListener('click', function (e) { var x = e.target.getAttribute && e.target.getAttribute('data-x'); if (x === 'yes') yes(); if (x || e.target === o) o.remove(); }); document.body.appendChild(o);
   }
 
@@ -676,6 +690,11 @@
       else if (t.id === 'btn-ics' ) download('District-Day-' + cur().date + '.ics', 'text/calendar', makeIcs());
       else if (t.id === 'btn-reload') reloadFromGoogle();
       else if (t.id === 'btn-connect') connectScript();
+      else if (t.id === 'btn-change-connection') {
+        confirmDlg('Changing this can break saving for the whole office. Continue?', function () {
+          scriptUnlocked = true; renderScriptSettings();
+        }, 'Continue');
+      }
       else if (t.dataset.day) { var id = t.closest('[data-did]').getAttribute('data-did'), act = t.dataset.day;
         if (act === 'open') { openEditor(id); }
         else if (act === 'del') confirmDlg('Delete the day ' + longDate(id) + '?', function () { delete S.days[id]; if (S.current === id) S.current = Object.keys(S.days)[0] || null; touch(); renderAll(); showPlanList(); });
@@ -720,17 +739,32 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.f === 'addr') e.target.blur(); });
   }
   function simulateOther() { // demo of rev conflict + merge: writes a new day straight into the simulated backend
-    var b = Store.backend(); b.get().then(function (r) { var st = r.has ? JSON.parse(r.body) : { v: 1, settings: {}, days: {} }; var id = addDays(ctToday(), 3); st.days[id] = { id: id, date: id, title: 'Added from phone (simulated)', start: 'pr', end: 'pr', vehicle: 'gas', meetings: [{ id: uid(), title: 'Added on another device', desc: '', wear: '', addr: 'Madison, WI', lat: 43.0731, lon: -89.4012, time: '10:00', dur: 30 }], breaks: [], finalized: null, updatedAt: Date.now() }; return b.put(JSON.stringify(st), r.rev); }).then(function () { touch(); });
+    var b = Store.backend(); b.get().then(function (r) { var st = r.has ? JSON.parse(r.body) : { v: 1, settings: {}, days: {} }; var id = addDays(ctToday(), 3); st.days[id] = { id: id, date: id, title: 'Added from another device', start: 'pr', end: 'pr', vehicle: 'gas', meetings: [{ id: uid(), title: 'Added on another device', desc: '', wear: '', addr: 'Madison, WI', lat: 43.0731, lon: -89.4012, time: '10:00', dur: 30 }], breaks: [], finalized: null, updatedAt: Date.now() }; return b.put(JSON.stringify(st), r.rev); }).then(function () { touch(); });
   }
 
   /* ---------- boot ---------- */
   function trelloCtx() { return window.DDPGoogle ? DDPGoogle.trelloIframe() : null; }
+  var scriptUnlocked = false;
   function renderScriptSettings() {
-    var el = $('#script-status'), input = $('#script-url'); if (!el) return;
-    var G = window.DDPGoogle; if (!G) { el.textContent = 'Google storage is not loaded.'; return; }
+    var el = $('#script-status'), input = $('#script-url');
+    var locked = $('#script-locked'), edit = $('#script-edit'), note = $('#script-edit-note');
+    var G = window.DDPGoogle;
+    if (!G) { if (el) el.textContent = 'Google storage is not loaded.'; return; }
     G.getConfig(trelloCtx()).then(function (cfg) {
-      if (cfg && cfg.u && input && !input.value) input.value = cfg.u;
-      if (cfg && cfg.on && cfg.u) el.textContent = 'Connected to ' + G.maskUrl(cfg.u) + '. Drafts save to Google. Finalize also writes the sheet and Drive folder.';
+      var connected = !!(cfg && cfg.on && cfg.u);
+      if (connected && !scriptUnlocked) {
+        if (edit) edit.hidden = true;
+        if (locked) locked.hidden = false;
+        if (input) input.value = '';
+        if (el) el.textContent = '';
+        return;
+      }
+      if (edit) edit.hidden = false;
+      if (locked) locked.hidden = true;
+      if (input) input.value = '';
+      if (note) note.hidden = !connected;
+      if (!el) return;
+      if (connected) el.textContent = 'The current connection stays until a new URL is saved successfully.';
       else if (cfg && cfg.u) el.textContent = 'A URL is saved but not yet connected.';
       else el.textContent = 'Not connected yet. Paste the Web App URL and click Save and connect.';
     });
@@ -742,6 +776,7 @@
     G.connect(trelloCtx(), url).then(function () {
       return G.attach(trelloCtx());
     }).then(function () {
+      scriptUnlocked = false;
       toast('Connected to Google storage.');
       renderScriptSettings();
       return Store.load().then(function (stt) {

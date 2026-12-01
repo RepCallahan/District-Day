@@ -2,7 +2,10 @@
    No Trello API key or token is used or requested. */
 (function () {
   if (typeof TrelloPowerUp === 'undefined') return;
-  var ICON = './img/icon-192.png';
+  var ICON = {
+    light: './img/icon.svg?v=3',
+    dark: './img/icon-light.svg?v=3'
+  };
   TrelloPowerUp.initialize({
     'board-buttons': function (t) {
       return [{
@@ -11,7 +14,7 @@
         condition: 'edit',
         callback: function (t2) {
           return t2.modal({
-            url: './planner.html',
+            url: './planner.html?v=3',
             fullscreen: true,
             title: 'District Day Planner'
           });
@@ -21,7 +24,7 @@
     'show-settings': function (t) {
       return t.popup({
         title: 'District Day settings',
-        url: './settings.html',
+        url: './settings.html?v=3',
         height: 280
       });
     }
