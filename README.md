@@ -1,4 +1,4 @@
-# District Day Planner (Trello Power-Up, v4)
+# District Day Planner (Trello Power-Up, v5)
 
 Status in the lower left: **Saved to Google** when the Apps Script is connected; **Not connected — saved in this browser only** (with a Settings link) until you paste the Web App URL. The revision number stays internal and is not shown.
 
@@ -7,6 +7,8 @@ Once the Web App URL is connected, Settings shows only **Connected to Google** a
 The Power-Up icon is a clean car glyph in navy `#1b365d` (no burgundy). In Trello admin, the listing icon is `https://repcallahan.github.io/District-Day/img/icon-192.png`. The board button uses the same absolute-URL pattern as Office Hub (`light` = navy `img/icon-light.svg` for light headers, `dark` = white `img/icon-dark.svg` for dark headers).
 
 On open, a loading screen (the Office Hub seal and ring) stays up until the first Google load finishes. After that, the planner refreshes from Google automatically on focus and about every minute while idle — it will not overwrite a day you are mid-edit, and those background refreshes do not show the loading screen again.
+
+The Itinerary page has a day picker at the top: pills for upcoming saved days (today or later), each with the date and a Draft or Finalized tag. It defaults to the next upcoming day. Turn on **Past days** to see earlier itineraries. Choosing a day updates the map, timeline, and summary. This is only a view — it does not change the day you have open for editing, and nothing in Google storage is migrated.
 
 The itinerary map is a real basemap (Leaflet with OpenFreeMap Liberty, which has an Apple Maps-like look, no API key, no Google tiles). CARTO Voyager now requires a key, so it is not used. The route is drawn in Apple-blue with numbered navy pins.
 

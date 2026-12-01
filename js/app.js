@@ -36,7 +36,7 @@
   function cur() { return (S && S.current && S.days) ? S.days[S.current] : null; }
   var lastEditAt = 0;
   function noteEdit() { lastEditAt = Date.now(); }
-  function touch() { var d = cur(); if (d) d.updatedAt = Date.now(); noteEdit(); setSync('saving'); Store.save(); }
+  function touch(day) { var d = day || cur(); if (d) d.updatedAt = Date.now(); noteEdit(); setSync('saving'); Store.save(); }
   function newDay(date) {
     var id = date || addDays(ctToday(), 7);
     while (S.days[id] && S.days[id].meetings.length) id = addDays(id, 1);
@@ -98,7 +98,7 @@
     $$('[data-section-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-section-panel') !== sec; });
     $$('.nav-btn[data-section]').forEach(function (b) { var on = b.getAttribute('data-section') === sec; b.classList.toggle('is-active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (sec === 'plan') showPlanList();
-    if (sec === 'itin') { renderItin(); scheduleMapFit(); } if (sec === 'settings') renderSettings();
+    if (sec === 'itin') { ensureItinId(); renderItin(); if (itinId) loadItinPlan(itinId); else scheduleMapFit(); } if (sec === 'settings') renderSettings();
     var m = $('#main'); if (m) m.scrollTop = 0;
   }
   function showPlanList() {
@@ -266,19 +266,145 @@
     return { nodes: nodes, skipped: skipped };
   }
   var calcTimer = null;
+  var itinId = null, itinPlan = null, showPastItin = false, itinCalcToken = 0, itinPlanCache = {};
+  function upcomingDayIds() {
+    var today = ctToday();
+    return Object.keys((S && S.days) || {}).sort().filter(function (id) { return id >= today; });
+  }
+  function pastDayIds() {
+    var today = ctToday();
+    return Object.keys((S && S.days) || {}).sort().filter(function (id) { return id < today; });
+  }
+  function isPastDay(id) { return !!id && id < ctToday(); }
+  function defaultItinId() {
+    var up = upcomingDayIds();
+    if (up.length) return up[0];
+    var past = pastDayIds();
+    return past.length ? past[past.length - 1] : null;
+  }
+  function ensureItinId() {
+    if (itinId && S.days[itinId]) {
+      if (isPastDay(itinId) && !showPastItin && upcomingDayIds().length) {
+        itinId = defaultItinId();
+      }
+      return itinId;
+    }
+    itinId = defaultItinId();
+    if (itinId && isPastDay(itinId)) showPastItin = true;
+    return itinId;
+  }
+  function isItinOpen() {
+    var panel = document.querySelector('[data-section-panel="itin"]');
+    return !!(panel && !panel.hidden);
+  }
+  function viewDay() {
+    if (isItinOpen() && itinId && S.days[itinId]) return S.days[itinId];
+    return cur();
+  }
+  function viewPlan() {
+    if (isItinOpen()) {
+      if (itinPlan) return itinPlan;
+      if (cur() && itinId === cur().id) return plan;
+      return null;
+    }
+    return plan;
+  }
+  function buildPlanFor(d) {
+    if (!d) return Promise.resolve(null);
+    var nf = nodesFor(d), nodes = nf.nodes, o = settings();
+    var legs = [], chain = Promise.resolve();
+    for (var i = 1; i < nodes.length; i++) (function (i) {
+      chain = chain.then(function () {
+        return legRoute([nodes[i - 1].lat, nodes[i - 1].lon], [nodes[i].lat, nodes[i].lon]).then(function (l) { legs.push(l); });
+      });
+    })(i);
+    return chain.then(function () {
+      var opts = {}; Object.keys(E.DEFAULTS).forEach(function (k) { opts[k] = o[k]; });
+      if (d.startPct != null && d.startPct !== '') opts.startPct = +d.startPct;
+      var p = E.buildPlan(nodes, legs, null, d.vehicle, CH, opts);
+      p.skipped = nf.skipped; p.nodes = nodes;
+      return p;
+    });
+  }
+  function loadItinPlan(id) {
+    var d = id && S.days[id];
+    if (!d) { itinPlan = null; renderItin(); return Promise.resolve(null); }
+    var cached = itinPlanCache[id];
+    if (cached && cached.updatedAt === d.updatedAt) {
+      itinPlan = cached.plan;
+      renderItin();
+      scheduleMapFit();
+      return Promise.resolve(itinPlan);
+    }
+    if (cur() && cur().id === id && plan && plan.timeline) {
+      itinPlan = plan;
+      itinPlanCache[id] = { updatedAt: d.updatedAt, plan: plan };
+      renderItin();
+      scheduleMapFit();
+      return Promise.resolve(plan);
+    }
+    itinPlan = null;
+    renderItin();
+    var tok = ++itinCalcToken;
+    return buildPlanFor(d).then(function (p) {
+      if (tok !== itinCalcToken || itinId !== id) return null;
+      itinPlan = p;
+      itinPlanCache[id] = { updatedAt: d.updatedAt, plan: p };
+      renderItin();
+      scheduleMapFit();
+      return p;
+    }, function () {
+      if (tok !== itinCalcToken || itinId !== id) return null;
+      var rest = document.getElementById('itin-rest');
+      if (rest) rest.innerHTML = '<div class="empty"><strong>Could not build this route</strong>Check the meeting addresses and try again.</div>';
+    });
+  }
+  function selectItinDay(id) {
+    if (!id || !S.days[id]) return;
+    itinId = id;
+    if (isPastDay(id)) showPastItin = true;
+    loadItinPlan(id);
+  }
+  function renderItinPicker() {
+    var box = $('#itin-picker'); if (!box) return;
+    var up = upcomingDayIds(), past = pastDayIds();
+    if (itinId && isPastDay(itinId)) showPastItin = true;
+    var ids = showPastItin ? past.concat(up) : up;
+    var head = '<div class="itin-picker-head"><p class="muted small-note">' +
+      (showPastItin ? 'Upcoming and past days' : 'Upcoming days') +
+      '</p><button type="button" class="ghost" id="btn-itin-past" aria-pressed="' + (showPastItin ? 'true' : 'false') + '">' +
+      (showPastItin ? 'Hide past days' : 'Past days') + '</button></div>';
+    if (!Object.keys((S && S.days) || {}).length) {
+      box.innerHTML = head + '<p class="muted small-note" id="itin-picker-empty">No saved days yet. Add a day on the Plan day tab.</p>';
+      return;
+    }
+    if (!ids.length) {
+      box.innerHTML = head + '<p class="muted small-note" id="itin-picker-empty">No upcoming saved days. Turn on Past days to see earlier itineraries.</p>';
+      return;
+    }
+    var chips = ids.map(function (id) {
+      var d = S.days[id], on = id === itinId;
+      var tag = d.finalized ? '<span class="badge ok">Finalized</span>' : '<span class="badge off">Draft</span>';
+      return '<button type="button" class="chip' + (on ? ' is-active' : '') + '" data-itin-day="' + id + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        h(shortDate(id)) + tag + '</button>';
+    }).join('');
+    box.innerHTML = head + '<div class="chips" role="listbox" aria-label="Saved days">' + chips + '</div>';
+  }
   function recalc(now) { clearTimeout(calcTimer); calcTimer = setTimeout(doCalc, now ? 0 : 350); }
   function doCalc() {
     flushMeetings(); flushBreaks();
     var my = ++calcToken, d = cur(); if (!d) return;
-    var nf = nodesFor(d), nodes = nf.nodes, o = settings();
-    $('#sum-state').textContent = 'Calculating…';
-    var legs = [], chain = Promise.resolve();
-    for (var i = 1; i < nodes.length; i++) (function (i) { chain = chain.then(function () { return legRoute([nodes[i - 1].lat, nodes[i - 1].lon], [nodes[i].lat, nodes[i].lon]).then(function (l) { legs.push(l); }); }); })(i);
-    chain.then(function () {
+    var sum = $('#sum-state'); if (sum) sum.textContent = 'Calculating…';
+    buildPlanFor(d).then(function (p) {
       if (my !== calcToken) return;
-      var opts = {}; Object.keys(E.DEFAULTS).forEach(function (k) { opts[k] = o[k]; }); if (d.startPct != null && d.startPct !== '') opts.startPct = +d.startPct;
-      plan = E.buildPlan(nodes, legs, null, d.vehicle, CH, opts); plan.skipped = nf.skipped; plan.nodes = nodes;
-      routeMode = plan.estimate ? 'estimate' : 'live'; renderSummary(); renderEditorFinalize(); if (!$('[data-section-panel=itin]').hidden) renderItin();
+      plan = p;
+      routeMode = plan.estimate ? 'estimate' : 'live';
+      if (itinId === d.id) {
+        itinPlan = plan;
+        itinPlanCache[d.id] = { updatedAt: d.updatedAt, plan: plan };
+      }
+      renderSummary(); renderEditorFinalize();
+      if (isItinOpen() && itinId === d.id) renderItin();
     });
   }
 
@@ -503,10 +629,25 @@
     return { ok: true, natural: true, from: d && d.date };
   }
   function renderItin() {
-    var d = cur(), p = plan;
+    ensureItinId();
+    renderItinPicker();
+    var d = (itinId && S.days[itinId]) || null, p = viewPlan();
     var actions = $('#itin-actions'), rest = $('#itin-rest'), card = $('#itin-map-card');
-    if (!d) return;
-    if (!p || !p.timeline.some(function (x) { return x.type === 'meeting'; })) {
+    if (!d) {
+      if (actions) actions.innerHTML = '';
+      if (rest) rest.innerHTML = '<div class="empty"><strong>No itinerary yet</strong>Add a day on the Plan day tab, then come back here to see the route.</div>';
+      if (card) card.hidden = true;
+      $('#itin-sub').textContent = '';
+      return;
+    }
+    if (!p) {
+      if (actions) actions.innerHTML = '';
+      if (rest) rest.innerHTML = '<div class="empty"><strong>Calculating the route…</strong>The map and timeline will show up in a moment.</div>';
+      if (card) card.hidden = true;
+      $('#itin-sub').textContent = longDate(d.date) + (d.title ? ' \u00b7 ' + d.title : '');
+      return;
+    }
+    if (!p.timeline.some(function (x) { return x.type === 'meeting'; })) {
       if (actions) actions.innerHTML = '';
       if (rest) rest.innerHTML = '<div class="empty"><strong>No itinerary yet</strong>Add at least one meeting with an address and arrive-by time on the Plan day tab.</div>';
       if (card) card.hidden = true;
@@ -576,7 +717,7 @@
   function download(name, mime, data) {
     var blob = data instanceof Blob ? data : new Blob([data], { type: mime }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
-  function makeIcs() { var d = cur(); return window.DDPIcs.build(d, icsEvents(d, plan)); }
+  function makeIcs() { var d = viewDay(), p = viewPlan(); return window.DDPIcs.build(d, icsEvents(d, p)); }
   function summaryOut(d, p) { // compact finalized output the phone app reads (no keys, no tokens)
     var items = [];
     p.timeline.forEach(function (t) {
@@ -622,13 +763,13 @@
     });
   }
   function clerkRows() {
-    var d = cur(); return d.meetings.filter(function (m) { return E.parseHM(m.time) != null; }).slice().sort(function (a, b) { return E.parseHM(a.time) - E.parseHM(b.time); }).map(function (m) { return { time: E.fmtT(E.parseHM(m.time)), title: m.title, desc: m.desc, addr: m.addr }; });
+    var d = viewDay(); return d.meetings.filter(function (m) { return E.parseHM(m.time) != null; }).slice().sort(function (a, b) { return E.parseHM(a.time) - E.parseHM(b.time); }).map(function (m) { return { time: E.fmtT(E.parseHM(m.time)), title: m.title, desc: m.desc, addr: m.addr }; });
   }
-  function clerkInfo() { var d = cur(), o = settings(); return { dateLong: longDate(d.date), dateShort: shortDate(d.date), preparedBy: o.preparedBy, prepared: longDate(ctToday()), seal: window.DDP_SEAL }; }
-  function clerkPdf() { return window.DDPPdf.build(cur(), clerkRows(), clerkInfo()); }
-  function staffPdf() { return window.DDPPdf.buildStaff(cur(), plan, staffOpts(cur(), plan)); }
+  function clerkInfo() { var d = viewDay(), o = settings(); return { dateLong: longDate(d.date), dateShort: shortDate(d.date), preparedBy: o.preparedBy, prepared: longDate(ctToday()), seal: window.DDP_SEAL }; }
+  function clerkPdf() { return window.DDPPdf.build(viewDay(), clerkRows(), clerkInfo()); }
+  function staffPdf() { return window.DDPPdf.buildStaff(viewDay(), viewPlan(), staffOpts(viewDay(), viewPlan())); }
   function filePack() {
-    var d = cur(), ics = makeIcs();
+    var d = viewDay(), ics = makeIcs();
     return {
       clerk: { name: 'Callahan-AD35-District-Meetings-' + d.date + '.pdf', mime: 'application/pdf', data: clerkPdf().output('blob') },
       staff: { name: 'Callahan-AD35-District-Day-Staff-' + d.date + '.pdf', mime: 'application/pdf', data: staffPdf().output('blob') },
@@ -657,19 +798,20 @@
     box.innerHTML = html;
   }
   function finalize() {
-    var d = cur(), fin = finalizeState(d); if (!fin.ok || !plan) return;
+    var d = viewDay(), p = viewPlan(), fin = finalizeState(d); if (!fin.ok || !p) return;
     var pack = filePack(), v = window.DDPIcs.validate(pack.ics.text);
     if (!v.ok) { alert('Calendar file failed its check: ' + v.errors.join('; ')); return; }
-    var summary = summaryOut(d, plan);
-    d.finalized = { at: Date.now(), check: v.events + ' events OK', summary: summary }; touch();
+    var summary = summaryOut(d, p);
+    d.finalized = { at: Date.now(), check: v.events + ' events OK', summary: summary }; touch(d);
+    if (itinPlanCache[d.id]) delete itinPlanCache[d.id];
     renderItin(); renderPlan(); renderEditorFinalize(); renderDaysList();
     offerPack(pack, true);
-    publishFinalized(d, plan, pack, summary);
+    publishFinalized(d, p, pack, summary);
     toast('Finalized. Three files are ready: clerk PDF, staff sheet, and calendar file.');
     return pack;
   }
   function renderClerkSheet() {
-    var d = cur(), info = clerkInfo(), rows = clerkRows();
+    var d = viewDay(), info = clerkInfo(), rows = clerkRows();
     $('#clerk-sheet').innerHTML = '<div class="cs-head"><img src="' + (window.DDP_SEAL || '') + '" alt="" width="46"><div><div class="cs-name">Rep. Calvin Callahan</div><div class="cs-sub">Wisconsin State Assembly · 35th Assembly District (AD35)</div></div></div><h1>Schedule of District Meetings</h1>' +
       '<p>Date: ' + h(info.dateLong) + '<br>Prepared by: ' + (h(info.preparedBy) || '________________________') + '<br>Date prepared: ' + h(info.prepared) + '</p>' +
       rows.map(function (r) { return '<div class="cs-row"><div class="cs-t">' + h(r.time) + '</div><div><div class="cs-title">' + h(r.title) + '</div>' + (r.desc ? '<div>' + h(r.desc) + '</div>' : '') + (r.addr ? '<div class="cs-loc"><span>Location:</span> ' + h(r.addr) + '</div>' : '') + '</div></div>'; }).join('') +
@@ -742,7 +884,17 @@
       else if (t.id === 'btn-staff-pdf' || t.id === 'dl-staff') { lastPack = lastPack || filePack(); if (t.id === 'btn-staff-pdf') lastPack = filePack(); download(lastPack.staff.name, lastPack.staff.mime, lastPack.staff.data); }
       else if (t.id === 'dl-ics') { lastPack = lastPack || filePack(); download(lastPack.ics.name, lastPack.ics.mime, lastPack.ics.data); }
       else if (t.id === 'btn-print-clerk') printMode('clerk'); else if (t.id === 'btn-print-full') printMode('full');
-      else if (t.id === 'btn-ics' ) download('District-Day-' + cur().date + '.ics', 'text/calendar', makeIcs());
+      else if (t.id === 'btn-ics' ) download('District-Day-' + viewDay().date + '.ics', 'text/calendar', makeIcs());
+      else if (t.id === 'btn-itin-past') {
+        showPastItin = !showPastItin;
+        if (!showPastItin && itinId && isPastDay(itinId)) {
+          itinId = defaultItinId();
+          if (itinId) loadItinPlan(itinId); else { itinPlan = null; renderItin(); }
+        } else {
+          renderItinPicker();
+        }
+      }
+      else if (t.getAttribute('data-itin-day')) { selectItinDay(t.getAttribute('data-itin-day')); }
       else if (t.id === 'btn-connect') connectScript();
       else if (t.id === 'btn-change-connection') {
         confirmDlg('Changing this can break saving for the whole office. Continue?', function () {
@@ -885,7 +1037,7 @@
     if (!S.current || !S.days[S.current]) S.current = Object.keys(S.days).sort()[0] || null;
     renderAll();
     var itin = document.querySelector('[data-section-panel="itin"]');
-    if (itin && !itin.hidden) { renderItin(); scheduleMapFit(); }
+    if (itin && !itin.hidden) { ensureItinId(); if (itinId) loadItinPlan(itinId); else renderItin(); }
     var ed = $('#plan-editor');
     if (ed && !ed.hidden && cur()) { renderPlan(); renderEditorFinalize(); }
   }
@@ -971,7 +1123,10 @@
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
-      setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); }
+      setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
+      itinId: function () { return itinId; }, selectItinDay: selectItinDay,
+      showPastItin: function (on) { if (arguments.length) showPastItin = !!on; return showPastItin; },
+      upcomingDayIds: upcomingDayIds, pastDayIds: pastDayIds, ctToday: ctToday, shortDate: shortDate
     };
   }
   var firstLoadStarted = false;
