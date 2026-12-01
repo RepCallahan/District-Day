@@ -1,10 +1,16 @@
-# District Day Planner (Trello Power-Up, v3)
+# District Day Planner (Trello Power-Up, v4)
 
 Status in the lower left: **Saved to Google** when the Apps Script is connected; **Not connected — saved in this browser only** (with a Settings link) until you paste the Web App URL. The revision number stays internal and is not shown.
 
 Once the Web App URL is connected, Settings shows only **Connected to Google** and a **Change connection** button. Changing the URL requires a confirmation and does not take effect until a new URL is saved successfully. The URL itself is not shown.
 
-The Power-Up icon is a clean car glyph in navy `#1b365d` (no burgundy). In Trello admin, paste `https://repcallahan.github.io/District-Day/img/icon-192.png`. The board button uses the same glyph (navy on light boards, white on dark boards) from `img/icon.svg`.
+The Power-Up icon is a clean car glyph in navy `#1b365d` (no burgundy). In Trello admin, the listing icon is `https://repcallahan.github.io/District-Day/img/icon-192.png`. The board button uses the same absolute-URL pattern as Office Hub (`light` = navy `img/icon-light.svg` for light headers, `dark` = white `img/icon-dark.svg` for dark headers).
+
+On open, a loading screen (the Office Hub seal and ring) stays up until the first Google load finishes. After that, the planner refreshes from Google automatically on focus and about every minute while idle — it will not overwrite a day you are mid-edit, and those background refreshes do not show the loading screen again.
+
+The itinerary map is a real basemap (Leaflet with OpenFreeMap Liberty, which has an Apple Maps-like look, no API key, no Google tiles). CARTO Voyager now requires a key, so it is not used. The route is drawn in Apple-blue with numbered navy pins.
+
+The sample-day buttons and the “Reload from Google” button are removed; refresh is automatic.
 
 Plan a day of district meetings and travel for Rep. Callahan, AD35. This folder is meant for a **new** GitHub repository (`repcallahan/District-Day` is the recommendation) and GitHub Pages. It is not part of the Office-Budget repo.
 

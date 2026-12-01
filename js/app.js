@@ -34,7 +34,9 @@
     return 'Gas car';
   }
   function cur() { return (S && S.current && S.days) ? S.days[S.current] : null; }
-  function touch() { var d = cur(); if (d) d.updatedAt = Date.now(); setSync('saving'); Store.save(); }
+  var lastEditAt = 0;
+  function noteEdit() { lastEditAt = Date.now(); }
+  function touch() { var d = cur(); if (d) d.updatedAt = Date.now(); noteEdit(); setSync('saving'); Store.save(); }
   function newDay(date) {
     var id = date || addDays(ctToday(), 7);
     while (S.days[id] && S.days[id].meetings.length) id = addDays(id, 1);
@@ -81,7 +83,14 @@
     el.textContent = s === 'saving' ? 'Saving…' : 'Saved to Google';
     el.className = 'badge ' + (s === 'saving' ? 'off' : 'ok');
   }
-  Store.onChange(function (e) { if (e.error) setSync('err', e.error); else if (e.saved) { setSync('saved'); if (e.merged) toast('Merged with changes saved from another device'); renderDaysList(); } });
+  Store.onChange(function (e) {
+    if (e.error) setSync('err', e.error);
+    else if (e.saved || e.pulled) {
+      setSync('saved');
+      if (e.merged) toast('Merged with changes saved from another device');
+      if (e.saved) renderDaysList();
+    }
+  });
 
   /* ---------- navigation ---------- */
   function show(sec) {
@@ -89,7 +98,7 @@
     $$('[data-section-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-section-panel') !== sec; });
     $$('.nav-btn[data-section]').forEach(function (b) { var on = b.getAttribute('data-section') === sec; b.classList.toggle('is-active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (sec === 'plan') showPlanList();
-    if (sec === 'itin') renderItin(); if (sec === 'settings') renderSettings();
+    if (sec === 'itin') { renderItin(); scheduleMapFit(); } if (sec === 'settings') renderSettings();
     var m = $('#main'); if (m) m.scrollTop = 0;
   }
   function showPlanList() {
@@ -423,27 +432,62 @@
   }
 
   /* ---------- itinerary ---------- */
-  function mapSvg(p) {
-    if (!p.path.pts.length) return '';
-    var pts = p.path.pts, minLa = 99, maxLa = -99, minLo = 999, maxLo = -999;
-    pts.forEach(function (q) { minLa = Math.min(minLa, q[0]); maxLa = Math.max(maxLa, q[0]); minLo = Math.min(minLo, q[1]); maxLo = Math.max(maxLo, q[1]); });
-    var k = Math.cos(Math.PI * (minLa + maxLa) / 360), W = 560, H = 300, pad = 24;
-    var sx = (W - 2 * pad) / Math.max(0.01, (maxLo - minLo) * k), sy = (H - 2 * pad) / Math.max(0.01, maxLa - minLa), sc = Math.min(sx, sy);
-    function X(lo) { return pad + ((lo - minLo) * k) * sc + ((W - 2 * pad) - (maxLo - minLo) * k * sc) / 2; }
-    function Y(la) { return H - pad - (la - minLa) * sc - ((H - 2 * pad) - (maxLa - minLa) * sc) / 2; }
-    var d = pts.map(function (q, i) { return (i ? 'L' : 'M') + X(q[1]).toFixed(1) + ' ' + Y(q[0]).toFixed(1); }).join('');
-    var m = '', n = 0;
+  var itinMap = null, itinLayers = null, itinBounds = null;
+  function scheduleMapFit() {
+    requestAnimationFrame(function () {
+      if (!itinMap) return;
+      itinMap.invalidateSize();
+      if (itinBounds && itinBounds.isValid()) itinMap.fitBounds(itinBounds, { padding: [32, 32], maxZoom: 13 });
+    });
+  }
+  function addMapPin(lat, lon, lab, kind) {
+    if (!itinLayers || typeof L === 'undefined') return;
+    var icon = L.divIcon({
+      className: 'ddp-pin ddp-pin-' + kind,
+      html: '<span>' + lab + '</span>',
+      iconSize: [26, 26],
+      iconAnchor: [13, 13]
+    });
+    L.marker([lat, lon], { icon: icon, keyboard: false }).addTo(itinLayers);
+  }
+  function renderRouteMap(p) {
+    var card = $('#itin-map-card'), host = $('#itin-map');
+    if (!card || !host) return;
+    if (!p || !p.path || !p.path.pts.length) { card.hidden = true; return; }
+    card.hidden = false;
+    if (typeof L === 'undefined') return;
+    if (!itinMap) {
+      itinMap = L.map(host, { zoomControl: false, attributionControl: true, scrollWheelZoom: true });
+      L.control.zoom({ position: 'topright' }).addTo(itinMap);
+      if (typeof L.maplibreGL === 'function') {
+        L.maplibreGL({
+          style: 'https://tiles.openfreemap.org/styles/liberty',
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors, &copy; <a href="https://openfreemap.org/">OpenFreeMap</a>'
+        }).addTo(itinMap);
+      }
+      itinLayers = L.layerGroup().addTo(itinMap);
+    }
+    itinLayers.clearLayers();
+    var latlngs = p.path.pts.map(function (q) { return [q[0], q[1]]; });
+    L.polyline(latlngs, { color: '#ffffff', weight: 8, opacity: 0.95, lineJoin: 'round', lineCap: 'round' }).addTo(itinLayers);
+    L.polyline(latlngs, { color: '#007AFF', weight: 4, opacity: 1, lineJoin: 'round', lineCap: 'round' }).addTo(itinLayers);
+    var n = 0;
+    var bounds = L.latLngBounds(latlngs);
     p.nodes.forEach(function (nd) {
       var lab = nd.kind === 'meeting' ? String(++n) : nd.kind === 'start' ? 'S' : nd.kind === 'break' ? ((nd.ref && nd.ref.type === 'lunch') ? 'L' : 'B') : 'E';
-      m += '<g><circle cx="' + X(nd.lon).toFixed(1) + '" cy="' + Y(nd.lat).toFixed(1) + '" r="10" fill="#1b365d"/><text x="' + X(nd.lon).toFixed(1) + '" y="' + (Y(nd.lat) + 4).toFixed(1) + '" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">' + lab + '</text></g>';
+      var kind = nd.kind === 'meeting' ? 'meet' : nd.kind;
+      addMapPin(nd.lat, nd.lon, lab, kind);
+      bounds.extend([nd.lat, nd.lon]);
     });
-    p.charge.stops.forEach(function (s) { var x = X(s.st.lo), y = Y(s.st.la); m += '<rect x="' + (x - 6) + '" y="' + (y - 6) + '" width="12" height="12" rx="3" fill="#fff" stroke="#047857" stroke-width="2.5"/><text x="' + x + '" y="' + (y + 3.5) + '" text-anchor="middle" fill="#047857" font-size="9" font-weight="800">⚡</text>'; });
-    return '<svg class="routemap" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Route sketch"><rect width="' + W + '" height="' + H + '" rx="12" fill="#f4f6f9"/><path d="' + d + '" fill="none" stroke="#1b365d" stroke-opacity=".55" stroke-width="3" stroke-linejoin="round"/>' + m + '</svg>';
+    ((p.charge && p.charge.stops) || []).forEach(function (s) {
+      addMapPin(s.st.la, s.st.lo, '\u26A1', 'charge');
+      bounds.extend([s.st.la, s.st.lo]);
+    });
+    itinBounds = bounds;
+    scheduleMapFit();
   }
   function mapLinks(p) {
-    var pts = p.nodes.map(function (n) { return n.lat.toFixed(5) + ',' + n.lon.toFixed(5); });
-    var via = []; p.timeline.forEach(function (t) { if (t.type === 'charge') via.push({ i: p.nodes.indexOf(t.stop), ll: t.stop.st.la.toFixed(5) + ',' + t.stop.st.lo.toFixed(5) }); });
-    var seq = [], ni = 0; // order: nodes with charger stops inserted by time
+    var seq = [];
     p.timeline.forEach(function (t) {
       if (t.type === 'start' || t.type === 'meeting' || t.type === 'end') seq.push(t.node.lat.toFixed(5) + ',' + t.node.lon.toFixed(5));
       else if (t.type === 'break' && t.node && t.br && t.br.addr && t.br.lat != null) {
@@ -452,40 +496,48 @@
       }
       else if (t.type === 'charge') seq.push(t.stop.st.la.toFixed(5) + ',' + t.stop.st.lo.toFixed(5));
     });
-    var g = 'https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=' + seq[0] + '&destination=' + seq[seq.length - 1] + (seq.length > 2 ? '&waypoints=' + encodeURIComponent(seq.slice(1, -1).join('|')) : '');
     var a = 'https://maps.apple.com/?dirflg=d&saddr=' + seq[0] + '&daddr=' + seq.slice(1).join('+to:');
-    return { g: g, a: a, note: seq.length > 10 ? 'Google Maps accepts up to 9 stops; long days may need splitting.' : '' };
+    return { a: a };
   }
   function finalizeState(d) {
     return { ok: true, natural: true, from: d && d.date };
   }
   function renderItin() {
-    var d = cur(), p = plan, el = $('#itin-body'); if (!d) return;
-    if (!p || !p.timeline.some(function (x) { return x.type === 'meeting'; })) { el.innerHTML = '<div class="empty"><strong>No itinerary yet</strong>Add at least one meeting with an address and arrive-by time on the Plan day tab.</div>'; $('#itin-sub').textContent = longDate(d.date); return; }
-    $('#itin-sub').textContent = longDate(d.date) + (d.title ? ' · ' + d.title : '');
+    var d = cur(), p = plan;
+    var actions = $('#itin-actions'), rest = $('#itin-rest'), card = $('#itin-map-card');
+    if (!d) return;
+    if (!p || !p.timeline.some(function (x) { return x.type === 'meeting'; })) {
+      if (actions) actions.innerHTML = '';
+      if (rest) rest.innerHTML = '<div class="empty"><strong>No itinerary yet</strong>Add at least one meeting with an address and arrive-by time on the Plan day tab.</div>';
+      if (card) card.hidden = true;
+      $('#itin-sub').textContent = longDate(d.date);
+      return;
+    }
+    $('#itin-sub').textContent = longDate(d.date) + (d.title ? ' \u00b7 ' + d.title : '');
     var o = settings(), tesla = p.tesla, fin = finalizeState(d), ml = mapLinks(p), html = '';
     var warn = p.warnings.map(function (w) { return '<p class="red-note">' + h(w.text) + '</p>'; }).join('');
-    html += '<div class="itin-actions card"><div class="row-actions" style="margin:0">' +
+    var act = '<div class="itin-actions card"><div class="row-actions" style="margin:0">' +
       '<button class="primary" id="btn-fin"' + (fin.ok ? '' : ' disabled') + '>' + (d.finalized ? 'Finalize again and download files' : 'Finalize District Day') + '</button>' +
       '<button class="ghost" id="btn-pdf">Download clerk PDF</button><button class="ghost" id="btn-staff-pdf">Download staff sheet PDF</button><button class="ghost" id="btn-print-clerk">Print clerk sheet</button><button class="ghost" id="btn-print-full">Print full itinerary</button>' +
-      '<a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.g) + '">Google Maps route</a><a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.a) + '">Apple Maps route</a></div>' +
+      '<a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.a) + '">Apple Maps route</a></div>' +
       '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds three files: the clerk PDF (meetings only), the staff itinerary PDF (including lunch and breaks), and a calendar file (Central Time).</p>' +
-      (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT · ICS check: ' + h(d.finalized.check) + '</p>' +
-        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Three files are ready. If your browser (especially Safari) blocked more than one download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button><button class="primary" id="dl-ics">Download calendar file (.ics)</button></div></div>' : '') + (ml.note ? '<p class="muted small-note">' + ml.note + '</p>' : '') + '</div>';
-    html += warn + '<div class="card">' + mapSvg(p) + '</div><div class="tl card">';
+      (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT \u00b7 ICS check: ' + h(d.finalized.check) + '</p>' +
+        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Three files are ready. If your browser (especially Safari) blocked more than one download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button><button class="primary" id="dl-ics">Download calendar file (.ics)</button></div></div>' : '') + '</div>';
+    if (actions) actions.innerHTML = act;
+    html += warn + '<div class="tl card">';
     p.timeline.forEach(function (t) {
       var pct = tesla && t.pct != null ? '<span class="soc">' + Math.max(0, Math.round(t.pct)) + '% battery</span>' : '';
       if (t.type === 'start') html += tlRow('start', E.fmtT(t.at), 'Leave ' + t.node.label, t.node.addr, pct);
-      else if (t.type === 'drive') html += tlRow('drive', E.fmtT(t.at) + ' → ' + E.fmtT(t.end), 'Drive to ' + (t.sub === t.subN - 1 ? t.to.label : 'charger stop'), Math.round(t.miles) + ' mi · ' + E.fmtDur(t.end - t.at), pct);
-      else if (t.type === 'charge') html += tlRow('charge', E.fmtT(t.at) + ' → ' + E.fmtT(t.end), 'DC fast charge: ' + t.stop.st.n, t.stop.st.a + ', ' + t.stop.st.c + ' · ' + t.stop.st.net + ' · up to ' + t.stop.kw + ' kW · ' + t.stop.st.p + ' ports' + (t.stop.adapter ? ' · CCS (needs adapter)' : ' · Tesla/NACS connector') + ' · ' + Math.round(t.stop.off) + ' mi off route<br>' + Math.round(t.pctIn) + '% → ' + Math.round(t.pctOut) + '% · adds ' + E.fmtDur(t.end - t.at) + ' (incl. ' + o.stopOverhead + ' min stop overhead)', '');
+      else if (t.type === 'drive') html += tlRow('drive', E.fmtT(t.at) + ' \u2192 ' + E.fmtT(t.end), 'Drive to ' + (t.sub === t.subN - 1 ? t.to.label : 'charger stop'), Math.round(t.miles) + ' mi \u00b7 ' + E.fmtDur(t.end - t.at), pct);
+      else if (t.type === 'charge') html += tlRow('charge', E.fmtT(t.at) + ' \u2192 ' + E.fmtT(t.end), 'DC fast charge: ' + t.stop.st.n, t.stop.st.a + ', ' + t.stop.st.c + ' \u00b7 ' + t.stop.st.net + ' \u00b7 up to ' + t.stop.kw + ' kW \u00b7 ' + t.stop.st.p + ' ports' + (t.stop.adapter ? ' \u00b7 CCS (needs adapter)' : ' \u00b7 Tesla/NACS connector') + ' \u00b7 ' + Math.round(t.stop.off) + ' mi off route<br>' + Math.round(t.pctIn) + '% \u2192 ' + Math.round(t.pctOut) + '% \u00b7 adds ' + E.fmtDur(t.end - t.at) + ' (incl. ' + o.stopOverhead + ' min stop overhead)', '');
       else if (t.type === 'meeting') {
         var m = t.meeting, mm = m.m || {};
         html += tlRow(t.late ? 'late' : 'meet', 'Arrive by ' + E.fmtT(t.arriveBy), (m.title || 'Meeting'), (mm.addr ? h(mm.addr) + '<br>' : '') + (mm.desc ? h(mm.desc) + '<br>' : '') + (mm.wear ? 'Wear: ' + h(mm.wear) + '<br>' : '') + (mm.notes ? 'Notes: ' + h(mm.notes) + '<br>' : '') +
-          (t.late ? 'Earliest arrival ' + E.fmtT(t.at) : 'Planned arrival ' + E.fmtT(t.at) + ' · ' + E.fmtDur(Math.max(0, t.slack)) + ' to spare') + ' · Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + ' · Leave ' + E.fmtT(t.departAt) +
+          (t.late ? 'Earliest arrival ' + E.fmtT(t.at) : 'Planned arrival ' + E.fmtT(t.at) + ' \u00b7 ' + E.fmtDur(Math.max(0, t.slack)) + ' to spare') + ' \u00b7 Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + ' \u00b7 Leave ' + E.fmtT(t.departAt) +
           (t.near && t.stay >= 90 ? '<br><span class="muted">Idle ' + E.fmtDur(t.stay) + ' here; ' + h(t.near.st.n) + ' is ' + t.near.d.toFixed(1) + ' mi away if you want to top up while parked.</span>' : ''), pct, true);
       } else if (t.type === 'break') {
         var br = t.br || {}, loc = (t.node && t.node.addr) ? h(t.node.addr) : 'Stays at the previous stop';
-        html += tlRow('break', E.fmtT(t.at) + ' – ' + E.fmtT(t.end), t.node.label || (br.type === 'lunch' ? 'Lunch' : 'Break'), loc + '<br>Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + (br.notes ? '<br>Note: ' + h(br.notes) : ''), pct);
+        html += tlRow('break', E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), t.node.label || (br.type === 'lunch' ? 'Lunch' : 'Break'), loc + '<br>Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + (br.notes ? '<br>Note: ' + h(br.notes) : ''), pct);
       } else if (t.type === 'end') html += tlRow('end', E.fmtT(t.at), 'Arrive ' + t.node.label, t.node.addr, pct);
     });
     html += '</div>';
@@ -493,14 +545,15 @@
       html += '<div class="card"><h2>DC fast chargers along each leg</h2><p class="muted small-note">Only DC fast chargers are used (Level 1/2 excluded). Showing chargers within ' + o.maxOffRoute + ' mi of the route. Picked stops are marked.</p>';
       p.legs.forEach(function (lg, i) {
         var n1 = p.nodes[i].label, n2 = p.nodes[i + 1].label, picked = lg.stops.map(function (s) { return s.st.id; });
-        html += '<details class="legdet"><summary><strong>' + h(n1) + ' → ' + h(n2) + '</strong> · ' + Math.round(lg.miles) + ' mi · ' + E.fmtDur(lg.minutes) + ' drive' + (lg.chargeMin ? ' + <span class="badge">' + E.fmtDur(lg.chargeMin) + ' charging</span>' : ' · no charging') + ' · ' + lg.cands.length + ' DC fast chargers nearby</summary>';
+        html += '<details class="legdet"><summary><strong>' + h(n1) + ' \u2192 ' + h(n2) + '</strong> \u00b7 ' + Math.round(lg.miles) + ' mi \u00b7 ' + E.fmtDur(lg.minutes) + ' drive' + (lg.chargeMin ? ' + <span class="badge">' + E.fmtDur(lg.chargeMin) + ' charging</span>' : ' \u00b7 no charging') + ' \u00b7 ' + lg.cands.length + ' DC fast chargers nearby</summary>';
         html += lg.cands.length ? '<table class="chtab"><thead><tr><th>Mile</th><th>Charger</th><th>Network</th><th>kW</th><th>Ports</th><th>Connector</th><th>Last confirmed</th></tr></thead><tbody>' + lg.cands.map(function (c) {
           return '<tr class="' + (picked.indexOf(c.st.id) >= 0 ? 'picked' : '') + '"><td>' + Math.round(c.s - lg.s0) + '</td><td>' + h(c.st.n) + '<br><span class="muted">' + h(c.st.a) + ', ' + h(c.st.c) + '</span></td><td>' + h(c.st.net) + '</td><td>' + (c.st.kw || '?') + '</td><td>' + c.st.p + '</td><td>' + (c.st.nat ? 'Tesla/NACS' : 'CCS') + '</td><td>' + h(c.st.cf || '?') + (picked.indexOf(c.st.id) >= 0 ? ' <span class="badge ok">picked</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="muted">No DC fast chargers within range of this leg.</p>';
         html += '</details>';
       });
       html += '</div>';
     }
-    el.innerHTML = html;
+    if (rest) rest.innerHTML = html;
+    renderRouteMap(p);
   }
   function tlRow(kind, time, title, body, extra, big) {
     return '<div class="tl-row k-' + kind + '"><div class="tl-time">' + h(time) + '</div><div class="tl-dot"></div><div class="tl-main"><div class="tl-title">' + (kind === 'charge' ? '<span class="badge ok">⚡ Charge</span> ' : kind === 'late' ? '<span class="badge bad">Late</span> ' : kind === 'break' ? '<span class="badge">Break</span> ' : '') + h(title).replace('DC fast charge: ', '') + ' ' + (extra || '') + '</div>' + (body ? '<div class="tl-body">' + (big ? body : body.replace(/&(?!amp;)/g, '&amp;')) + '</div>' : '') + '</div></div>';
@@ -627,7 +680,7 @@
   /* ---------- saved days ---------- */
   function renderDaysList() {
     var box = $('#days-list'); if (!box) return; var ids = Object.keys(S.days).sort();
-    if (!ids.length) { box.innerHTML = '<div class="empty"><strong>No saved days yet</strong>Start a new day or load a sample, then Save when you are done editing.</div>'; return; }
+    if (!ids.length) { box.innerHTML = '<div class="empty"><strong>No saved days yet</strong>Start a new day, then Save when you are done editing.</div>'; return; }
     box.innerHTML = ids.map(function (id) {
       var d = S.days[id], nB = (d.breaks || []).length;
       return '<div class="entry" data-did="' + id + '"><div class="entry-top"><div class="e-main"><div class="e-titlerow"><span class="e-title">' + h(longDate(id)) + '</span>' + (d.finalized ? '<span class="badge ok">Finalized</span>' : '<span class="badge off">Draft</span>') + (d.sample ? '<span class="badge ovr">Sample</span>' : '') + '</div>' +
@@ -658,7 +711,10 @@
 
   /* ---------- wiring ---------- */
   function renderAll() { renderPlan(); renderDaysList(); renderSettings(); }
+  var wired = false;
   function wire() {
+    if (wired) return;
+    wired = true;
     document.addEventListener('click', function (e) {
       var t = e.target.closest('button, a'); if (!t) return;
       if (t.dataset.section) { if (t.dataset.section === 'plan') showPlanList(); else show(t.dataset.section); }
@@ -669,7 +725,6 @@
         if (t.dataset.act === 'del') dd.meetings.splice(i, 1); else { var j = i + (t.dataset.act === 'up' ? -1 : 1); if (j < 0 || j >= dd.meetings.length) return; dd.meetings.splice(i, 1); dd.meetings.splice(j, 0, m); }
         touch(); renderMeetings(); recalc(true); }
       else if (t.id === 'btn-add') { if (!cur()) return; cur().meetings.push({ id: uid(), title: '', desc: '', notes: '', wear: '', addr: '', lat: null, lon: null, time: '', dur: '' }); touch(); renderMeetings(); var l = $$('.meeting').pop(); if (l) { l.scrollIntoView({ block: 'center' }); $('input', l).focus(); } }
-      else if (t.id === 'btn-sample1') sampleDay('district'); else if (t.id === 'btn-sample2') sampleDay('madison');
       else if (t.id === 'btn-new') { newDay(); touch(); renderAll(); openEditor(S.current); }
       else if (t.id === 'btn-save-day') saveAndReturn();
       else if (t.id === 'btn-fin' || t.id === 'btn-fin-plan') finalize();
@@ -688,7 +743,6 @@
       else if (t.id === 'dl-ics') { lastPack = lastPack || filePack(); download(lastPack.ics.name, lastPack.ics.mime, lastPack.ics.data); }
       else if (t.id === 'btn-print-clerk') printMode('clerk'); else if (t.id === 'btn-print-full') printMode('full');
       else if (t.id === 'btn-ics' ) download('District-Day-' + cur().date + '.ics', 'text/calendar', makeIcs());
-      else if (t.id === 'btn-reload') reloadFromGoogle();
       else if (t.id === 'btn-connect') connectScript();
       else if (t.id === 'btn-change-connection') {
         confirmDlg('Changing this can break saving for the whole office. Continue?', function () {
@@ -798,14 +852,76 @@
       toast('Could not connect to Google storage.');
     });
   }
-  function reloadFromGoogle() {
-    Store.load().then(function (st) {
-      S = st;
-      if (!S.days) S.days = {};
-      Object.keys(S.days).forEach(function (id) { if (!S.days[id].breaks) S.days[id].breaks = []; });
-      renderAll(); showPlanList(); setSync('saved'); toast('Reloaded from Google.');
-    }, function () { toast('Could not reload.'); });
+  /* Office Hub-style loader: only for the first open, never for silent auto-refresh. */
+  var LOAD_TIMEOUT_MS = 20000;
+  function hideLoader() {
+    var loader = $('#app-loader');
+    if (!loader || loader.classList.contains('is-done')) return;
+    loader.classList.add('is-done');
+    setTimeout(function () { if (loader.parentNode) loader.parentNode.removeChild(loader); }, 400);
   }
+  function showLoaderError(msg) {
+    var loader = $('#app-loader');
+    if (!loader || loader.classList.contains('is-done')) return;
+    var text = loader.querySelector('.loader-text');
+    if (text) text.textContent = msg || 'Could not load District Day. Close and reopen this window.';
+    if (!loader.querySelector('[data-loader="retry"]')) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'primary';
+      btn.setAttribute('data-loader', 'retry');
+      btn.textContent = 'Try again';
+      btn.addEventListener('click', function () {
+        if (text) text.textContent = 'Loading District Day\u2026';
+        btn.remove();
+        firstLoad();
+      });
+      loader.appendChild(btn);
+    }
+  }
+  function applyPulledState() {
+    if (!S.days) S.days = {};
+    Object.keys(S.days).forEach(function (id) { if (!S.days[id].breaks) S.days[id].breaks = []; });
+    if (!S.current || !S.days[S.current]) S.current = Object.keys(S.days).sort()[0] || null;
+    renderAll();
+    var itin = document.querySelector('[data-section-panel="itin"]');
+    if (itin && !itin.hidden) { renderItin(); scheduleMapFit(); }
+    var ed = $('#plan-editor');
+    if (ed && !ed.hidden && cur()) { renderPlan(); renderEditorFinalize(); }
+  }
+  var pulling = false, refreshTimer = 0, REFRESH_MS = 60000;
+  function isMidEdit() {
+    if (pulling) return true;
+    var pill = $('#sync-pill');
+    if (pill && /Saving/.test(pill.textContent || '')) return true;
+    if (Date.now() - lastEditAt < 2000) return true;
+    var ae = document.activeElement, ed = $('#plan-editor');
+    if (ae && ed && !ed.hidden && ed.contains(ae) && /INPUT|TEXTAREA|SELECT/.test(ae.tagName)) return true;
+    return false;
+  }
+  function refreshFromGoogle(opts) {
+    opts = opts || {};
+    if (!opts.force && isMidEdit()) return Promise.resolve({ skipped: true, reason: 'mid-edit' });
+    if (!opts.force && typeof document !== 'undefined' && document.hidden) return Promise.resolve({ skipped: true, reason: 'hidden' });
+    if (typeof Store.pull !== 'function') return Promise.resolve({ skipped: true, reason: 'no-pull' });
+    pulling = true;
+    return Store.pull().then(function (r) {
+      pulling = false;
+      if (r && r.pulled) applyPulledState();
+      return r;
+    }, function (err) { pulling = false; throw err; });
+  }
+  function startAutoRefresh() {
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) refreshFromGoogle();
+    });
+    window.addEventListener('focus', function () { refreshFromGoogle(); });
+    if (refreshTimer) clearInterval(refreshTimer);
+    refreshTimer = setInterval(function () {
+      if (!document.hidden && !isMidEdit()) refreshFromGoogle();
+    }, REFRESH_MS);
+  }
+
   function blobToB64(blob) {
     return new Promise(function (resolve) {
       var r = new FileReader();
@@ -849,20 +965,44 @@
     }).then(function () { toast('Finalized day saved to Google Drive and the District Day sheet.'); },
       function (err) { toast('Files downloaded, but Google publish failed (' + ((err && err.code) || 'error') + '). Check the Web App URL in Settings.'); });
   }
-  function boot() {
+  function exposeApi() {
+    window.DDP = {
+      state: function () { return S; }, plan: function () { return plan; }, sampleDay: sampleDay, show: show, recalc: recalc,
+      ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
+      clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
+      connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
+      setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); }
+    };
+  }
+  var firstLoadStarted = false;
+  function firstLoad() {
+    firstLoadStarted = true;
+    var timedOut = false;
+    var timer = setTimeout(function () {
+      timedOut = true;
+      showLoaderError('Could not load District Day. Close and reopen this window.');
+    }, LOAD_TIMEOUT_MS);
     var t = trelloCtx();
     var ready = (window.DDPGoogle ? DDPGoogle.attach(t) : Promise.resolve(null)).then(function () { return Store.load(); }, function () { return Store.load(); });
     ready.then(function (st) {
+      clearTimeout(timer);
       S = st; if (!S.settings) S.settings = {};
       if (!S.days) S.days = {};
       Object.keys(S.days).forEach(function (id) { if (!S.days[id].breaks) S.days[id].breaks = []; });
       if (!S.current || !S.days[S.current]) S.current = Object.keys(S.days).sort()[0] || null;
       wire(); renderAll(); showPlanList(); setSync('saved');
       if (S.current) recalc(true);
-      var q = new URLSearchParams(location.search); if (q.get('sample')) sampleDay(q.get('sample'));
-      window.DDP = { state: function () { return S; }, plan: function () { return plan; }, sampleDay: sampleDay, show: show, recalc: recalc, ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf, clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel, connectScript: connectScript };
+      exposeApi();
+      startAutoRefresh();
       document.documentElement.setAttribute('data-ddp-ready', '1');
+      hideLoader();
+    }, function () {
+      if (timedOut) return;
+      clearTimeout(timer);
+      exposeApi();
+      showLoaderError('Could not load District Day. Close and reopen this window.');
     });
   }
+  function boot() { firstLoad(); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

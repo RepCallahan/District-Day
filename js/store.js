@@ -70,9 +70,57 @@
     }).catch(function () { emit({ error: 'ERROR' }); });
     return queue;
   }
+
+  function snapshot(s) {
+    return JSON.stringify({ v: s.v, settings: s.settings, days: s.days, current: s.current });
+  }
+  /* Pull remote state and merge with local (same per-day updatedAt rule as a save conflict).
+     Does not replace the in-memory object, so the UI keeps its reference. */
+  function pull() {
+    queue = queue.then(function () {
+      return backend.get().then(function (r) {
+        if (!r.has) return { pulled: false, unchanged: true, rev: r.rev };
+        if (Number(r.rev) === Number(rev)) return { pulled: false, unchanged: true, rev: rev };
+        var theirs;
+        try { theirs = JSON.parse(r.body); } catch (e) { return { pulled: false, error: 'BAD_JSON' }; }
+        if (!theirs.days) theirs.days = {};
+        if (!theirs.settings) theirs.settings = {};
+        var mine = state;
+        var merged = merge(theirs, mine);
+        var changed = snapshot(merged) !== snapshot(state);
+        Object.keys(state).forEach(function (k) { delete state[k]; });
+        Object.keys(merged).forEach(function (k) { state[k] = merged[k]; });
+        delete state._deleted;
+        rev = r.rev;
+        var mineNewer = false;
+        Object.keys(mine.days || {}).forEach(function (k) {
+          var a = theirs.days[k], b = mine.days[k];
+          if (!a || (b.updatedAt || 0) > (a.updatedAt || 0)) mineNewer = true;
+        });
+        if (mine._deleted && Object.keys(mine._deleted).length) mineNewer = true;
+        if (mineNewer) {
+          return backend.put(JSON.stringify(state), rev).then(function (w) {
+            rev = w.rev;
+            emit({ saved: true, pulled: true, rev: rev, merged: true });
+            return { pulled: true, merged: true, pushed: true, rev: rev };
+          }, function (err) {
+            if (err && err.code === 'CONFLICT') {
+              emit({ pulled: true, rev: rev, merged: true, conflict: true });
+              return { pulled: true, merged: true, conflict: true, rev: rev };
+            }
+            emit({ error: (err && err.code) || 'ERROR' });
+            return { pulled: false, error: err && err.code };
+          });
+        }
+        if (changed) emit({ pulled: true, rev: rev, merged: false });
+        return { pulled: changed, unchanged: !changed, rev: rev };
+      });
+    }).catch(function () { emit({ error: 'ERROR' }); });
+    return queue;
+  }
   root.DDPStore = {
     use: function (b) { backend = b; }, backend: function () { return backend; },
-    load: load, save: save, state: function () { return state; }, rev: function () { return rev; },
+    load: load, save: save, pull: pull, state: function () { return state; }, rev: function () { return rev; },
     onChange: function (f) { listeners.push(f); },
     reset: function () { try { root.localStorage.removeItem(LS_BODY); root.localStorage.removeItem(LS_REV); } catch (e) {} mem = {}; state = empty(); rev = 0; },
     SimGoogle: SimGoogle
