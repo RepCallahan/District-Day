@@ -1,10 +1,10 @@
 /* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v4';
+var CACHE = 'office-hub-phone-v5';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=4.0', 'js/config.js?v=4.0', 'js/api.js?v=4.0', 'js/app.js?v=4.0',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=5.0', 'js/config.js?v=5.0', 'js/api.js?v=5.0', 'js/app.js?v=5.0',
   'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
 /* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
@@ -58,11 +58,13 @@ self.addEventListener('push', function (e) {
     title = 'URGENT: ' + title; opts.icon = 'img/icon-urgent-192.png'; opts.requireInteraction = true;
     opts.vibrate = [500, 150, 500, 150, 500, 150, 500]; opts.renotify = true; if (!opts.tag) opts.tag = 'urgent';
   } else if (d.level === 'silent') { opts.silent = true; opts.vibrate = []; }
-  e.waitUntil(self.registration.showNotification(title.slice(0, 120), opts));   // iOS needs a visible notification every time
+  var bm = /[#&]n=(\d{1,3})(?:&|$)/.exec(opts.data.url), badge = null;                 // v5: Home Screen badge number rides in the link
+  if (bm && self.navigator && 'setAppBadge' in self.navigator) { var n = +bm[1]; badge = (n > 0 ? self.navigator.setAppBadge(n) : self.navigator.clearAppBadge()); }
+  e.waitUntil(Promise.all([self.registration.showNotification(title.slice(0, 120), opts), Promise.resolve(badge).catch(function () {})]));   // iOS needs a visible notification every time
 });
 self.addEventListener('notificationclick', function (e) {
   e.notification.close();
-  var m = /^#go=(hub|off|day)$/.exec((e.notification.data && e.notification.data.url) || ''), go = m ? m[1] : 'hub';
+  var m = /^#go=(hub|off|day)(?:&|$)/.exec((e.notification.data && e.notification.data.url) || ''), go = m ? m[1] : 'hub';
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
       if (list[i].url.indexOf(self.registration.scope) === 0 && 'focus' in list[i]) { list[i].postMessage({ type: 'ohp-go', go: go }); return list[i].focus(); }

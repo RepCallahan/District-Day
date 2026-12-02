@@ -24,9 +24,16 @@
   function err(code, extra) { var e = new Error(code); e.code = code; if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; }); return e; }
 
   var session = null;
-  function setSession(s, exp) { session = s ? { s: s, exp: exp } : null; try { if (s) root.sessionStorage.setItem(P + 's', JSON.stringify(session)); else root.sessionStorage.removeItem(P + 's'); } catch (e) {} }
+  /* v5: staff sessions are kept on the phone (default 30 days, set by the office); admin sessions last until the app is closed. */
+  function setSession(s, exp, keep) {
+    session = s ? { s: s, exp: exp, keep: !!keep } : null;
+    try {
+      root.sessionStorage.removeItem(P + 's'); root.localStorage.removeItem(P + 'sk');
+      if (s) (keep ? root.localStorage : root.sessionStorage).setItem(P + (keep ? 'sk' : 's'), JSON.stringify(session));
+    } catch (e) {}
+  }
   function getSession() {
-    if (!session) { try { session = JSON.parse(root.sessionStorage.getItem(P + 's') || 'null'); } catch (e) { session = null; } }
+    if (!session) { try { session = JSON.parse(root.sessionStorage.getItem(P + 's') || root.localStorage.getItem(P + 'sk') || 'null'); } catch (e) { session = null; } }
     if (session && session.exp && session.exp < Date.now() + 60000) session = null;
     return session;
   }
@@ -83,7 +90,7 @@
   }
 
   function forget() {
-    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq', 'push', 'push.key'].forEach(function (k) { ls(k, null); });
+    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq', 'push', 'push.key', 'faceid', 'v5', 'welcomed'].forEach(function (k) { ls(k, null); });
     setSession(null);
   }
 
@@ -92,13 +99,13 @@
     setSession: setSession, getSession: getSession, rememberPin: rememberPin, checkPinOffline: checkPinOffline, forget: forget,
     pair: function (u, code, pin, label) {
       return call({ a: 'pair', code: code, pin: pin, label: label }, { url: u, noAuth: true }).then(function (j) {
-        ls('url', cleanUrl(u)); ls('token', j.token); ls('me', j.me); setSession(j.s, j.exp);
+        ls('url', cleanUrl(u)); ls('token', j.token); ls('me', j.me); ls('welcomed', null); setSession(j.s, j.exp, j.keep);
         return rememberPin(pin).then(function () { return j; });
       });
     },
     unlock: function (pin) {
       return call({ a: 'unlock', token: ls('token'), pin: pin }, { noAuth: true }).then(function (j) {
-        ls('me', j.me); setSession(j.s, j.exp);
+        ls('me', j.me); setSession(j.s, j.exp, j.keep);
         return rememberPin(pin).then(function () { return j; });
       });
     }
