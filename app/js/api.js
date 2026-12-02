@@ -1,0 +1,106 @@
+/* Office Hub phone: talks to the Office Hub Apps Script (Phone add-on) only.
+   Requests are POSTed as text/plain starting with "OFFICEPHONE1:" (no CORS preflight).
+   This file holds no keys. The device token is created by the script at pairing and kept
+   only on this phone; the PIN is never stored (only a salted hash for offline unlock). */
+(function (root) {
+  'use strict';
+  var C = root.OHP_CONFIG || {};
+  var P = C.STORE || 'officehub.phone.';
+  var PREFIX = 'OFFICEPHONE1:';
+  var TIMEOUT = 25000;
+  var URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/?#]+\/|macros\/)s\/[A-Za-z0-9_-]{10,}\/exec$/;
+  var LOCAL_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/[^?#]*$/; // local testing only
+
+  function ls(k, v) {
+    try {
+      if (arguments.length === 1) { var raw = root.localStorage.getItem(P + k); return raw == null ? null : JSON.parse(raw); }
+      if (v == null) root.localStorage.removeItem(P + k); else root.localStorage.setItem(P + k, JSON.stringify(v));
+    } catch (e) { return null; }
+    return v;
+  }
+  function cleanUrl(u) { return String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, ''); }
+  function isUrl(u) { u = cleanUrl(u); return URL_RE.test(u) || LOCAL_RE.test(u); }
+  function url() { var u = ls('url') || C.OFFICE_URL || ''; return isUrl(u) ? cleanUrl(u) : ''; }
+  function err(code, extra) { var e = new Error(code); e.code = code; if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; }); return e; }
+
+  var session = null;
+  function setSession(s, exp) { session = s ? { s: s, exp: exp } : null; try { if (s) root.sessionStorage.setItem(P + 's', JSON.stringify(session)); else root.sessionStorage.removeItem(P + 's'); } catch (e) {} }
+  function getSession() {
+    if (!session) { try { session = JSON.parse(root.sessionStorage.getItem(P + 's') || 'null'); } catch (e) { session = null; } }
+    if (session && session.exp && session.exp < Date.now() + 60000) session = null;
+    return session;
+  }
+
+  function call(payload, opts) {
+    opts = opts || {};
+    var target = opts.url || url();
+    if (!target) return Promise.reject(err('NO_URL'));
+    if (!opts.noAuth) {
+      var s = getSession();
+      if (!s) return Promise.reject(err('LOCKED'));
+      payload.s = s.s;
+    }
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT) : null;
+    return fetch(target, {
+      method: 'POST', redirect: 'follow', credentials: 'omit', cache: 'no-store',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: PREFIX + JSON.stringify(payload), signal: ctrl ? ctrl.signal : undefined
+    }).then(function (res) { return res.text(); }, function (e) {
+      if (timer) clearTimeout(timer);
+      throw err(e && e.name === 'AbortError' ? 'TIMEOUT' : 'OFFLINE');
+    }).then(function (txt) {
+      if (timer) clearTimeout(timer);
+      var j = null;
+      try { j = JSON.parse(txt); } catch (e) { throw err('NO_ADDON'); }
+      if (!j || !j.ok) {
+        var e2 = err((j && j.code) || 'ERROR', j || {});
+        if (e2.code === 'LOCKED' || e2.code === 'REVOKED') setSession(null);
+        throw e2;
+      }
+      return j;
+    });
+  }
+
+  /* ---- PIN hash for offline unlock only (the script checks the real PIN when online) ---- */
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function randHex(n) { var a = new Uint8Array(n); root.crypto.getRandomValues(a); return hex(a.buffer); }
+  function pinHash(pin, salt) {
+    var enc = new TextEncoder();
+    if (!root.crypto || !root.crypto.subtle) return Promise.resolve('');
+    return root.crypto.subtle.importKey('raw', enc.encode(String(pin)), 'PBKDF2', false, ['deriveBits']).then(function (k) {
+      return root.crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(salt), iterations: 150000, hash: 'SHA-256' }, k, 256);
+    }).then(hex);
+  }
+  function rememberPin(pin) {
+    var salt = randHex(16);
+    return pinHash(pin, salt).then(function (h) { if (h) ls('pinlocal', { salt: salt, h: h }); });
+  }
+  function checkPinOffline(pin) {
+    var p = ls('pinlocal');
+    if (!p || !p.h) return Promise.resolve(false);
+    return pinHash(pin, p.salt).then(function (h) { return !!h && h === p.h; });
+  }
+
+  function forget() {
+    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq'].forEach(function (k) { ls(k, null); });
+    setSession(null);
+  }
+
+  root.OHPApi = {
+    ls: ls, url: url, isUrl: isUrl, cleanUrl: cleanUrl, call: call, err: err,
+    setSession: setSession, getSession: getSession, rememberPin: rememberPin, checkPinOffline: checkPinOffline, forget: forget,
+    pair: function (u, code, pin, label) {
+      return call({ a: 'pair', code: code, pin: pin, label: label }, { url: u, noAuth: true }).then(function (j) {
+        ls('url', cleanUrl(u)); ls('token', j.token); ls('me', j.me); setSession(j.s, j.exp);
+        return rememberPin(pin).then(function () { return j; });
+      });
+    },
+    unlock: function (pin) {
+      return call({ a: 'unlock', token: ls('token'), pin: pin }, { noAuth: true }).then(function (j) {
+        ls('me', j.me); setSession(j.s, j.exp);
+        return rememberPin(pin).then(function () { return j; });
+      });
+    }
+  };
+})(window);

@@ -1,0 +1,833 @@
+/* Office Hub phone app v1: Office Hub, District Day (finalized days only, read-only), Time Off.
+   Data comes from the Office Hub Apps Script (Phone add-on). No Trello key or token is used. */
+(function () {
+  'use strict';
+  var A = window.OHPApi, C = window.OHP_CONFIG || {};
+  var TZ = 'America/Chicago';
+  var LOCS = {
+    home: { label: 'Home', addr: 'N9048 Fox Farm Road, Tripoli, WI 54564', lat: 45.4434, lon: -90.0220 },
+    pr: { label: 'Park and ride (Madison)', addr: 'American Center park and ride, US 151 / American Pkwy, Madison, WI', lat: 43.1478, lon: -89.2863 }
+  };
+  var S = { me: null, tab: 'hub', hub: null, feed: null, days: {}, to: null, sel: null, past: false, docCat: 'All', offline: false,
+    drive: false, wake: null, watch: null, pos: null, loadedOnce: false, hiddenAt: 0, refreshT: null, annOpen: {} };
+
+  /* ---------- tiny helpers ---------- */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function now() { var t = A.ls('testNow'); if (t) { var off = A.ls('testNowAt') || Date.now(); return new Date(new Date(t).getTime() + (Date.now() - off)); } return new Date(); }
+  function ctParts(d) {
+    var o = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+      .formatToParts(d || now()).forEach(function (p) { o[p.type] = p.value; });
+    return o;
+  }
+  function today() { var p = ctParts(); return p.year + '-' + p.month + '-' + p.day; }
+  function nowMin() { var p = ctParts(); return (+p.hour % 24) * 60 + (+p.minute); }
+  function pd(s) { var a = String(s).split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); }
+  function fd(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function addDays(s, n) { var d = pd(s); d.setDate(d.getDate() + n); return fd(d); }
+  var MS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var DW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var DWL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  function fShort(s) { var d = pd(s); return DW[d.getDay()] + ', ' + MS[d.getMonth()] + ' ' + d.getDate(); }
+  function fRange(a, b) { if (!b || a === b) return fShort(a); var x = pd(a), y = pd(b); return MS[x.getMonth()] + ' ' + x.getDate() + ' – ' + (x.getMonth() === y.getMonth() ? '' : MS[y.getMonth()] + ' ') + y.getDate(); }
+  function fT(m) { if (m == null || isNaN(m)) return ''; m = Math.round(m); var x = ((m % 1440) + 1440) % 1440, h = Math.floor(x / 60), mm = x % 60; return (h % 12 || 12) + ':' + ('0' + mm).slice(-2) + ' ' + (h >= 12 ? 'PM' : 'AM'); }
+  function fHM(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? fT(+m[1] * 60 + +m[2]) : ''; }
+  function fDur(min) { min = Math.max(0, Math.round(min)); var h = Math.floor(min / 60), m = min % 60; return h ? h + ' hr' + (m ? ' ' + m + ' min' : '') : m + ' min'; }
+  function num(n) { return String(Math.round(n * 100) / 100); }
+  function dy(n) { return num(n) + (Math.abs(n) === 1 ? ' day' : ' days'); }
+  function stamp(iso) { try { var d = new Date(iso); var p = ctParts(d); return MS[+p.month - 1] + ' ' + (+p.day) + ', ' + fT((+p.hour % 24) * 60 + +p.minute); } catch (e) { return ''; } }
+  function hav(a, b) { var R = 6371000, r = Math.PI / 180, dLa = (b[0] - a[0]) * r, dLo = (b[1] - a[1]) * r; var x = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLo / 2) * Math.sin(dLo / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
+  function standalone() { return window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }
+  var toastT;
+  function toast(msg, warn) { var t = $('#toast'); t.textContent = msg; t.className = 'toast' + (warn ? ' warn' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3600); }
+  function loader(on, text) { var l = $('#app-loader'); if (text) $('#loader-text').textContent = text; if (on) { l.hidden = false; l.classList.remove('is-done'); } else { l.classList.add('is-done'); setTimeout(function () { if (l.classList.contains('is-done')) l.hidden = true; }, 380); } }
+  function show(id) { ['scr-pair', 'scr-lock', 'scr-main'].forEach(function (x) { $('#' + x).hidden = x !== id; }); }
+  function firstName(n) { return String(n || '').replace(/^(Rep\.|Sen\.)\s+/i, '').split(/\s+/)[0] || ''; }
+  function greet() { var h = Math.floor(nowMin() / 60); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
+
+  var MSG = {
+    OFFLINE: 'No connection. Showing the last saved copy.', TIMEOUT: 'The office server took too long. Try again.',
+    NO_URL: 'Open the pairing link from the office, or paste the office link under “Office link”.',
+    NO_ADDON: 'The office server is not ready for phones yet. Ask the office to add the Phone add-on.',
+    BAD_CODE: 'That code didn’t work. Codes work once and expire after 15 minutes.', SLOW_DOWN: 'Too many tries. Wait 15 minutes and try again.',
+    BAD_PIN: 'Wrong PIN.', REVOKED: 'This phone was signed out. Ask the office for a new pairing code.', LOCKED: 'Please unlock again.',
+    TOO_MANY: 'Too many phones are paired. Ask the office to remove an old one.', BUSY: 'The office server is busy. Try again in a moment.',
+    FORBIDDEN: 'Only office admins can do that.', NO_PERSON: 'Pick a staff member.', DD_NOT_CONNECTED: 'District Day isn’t connected yet. An admin can connect it in Settings.',
+    DD_UNREACHABLE: 'Couldn’t reach District Day. Try again.', BAD_URL: 'Paste the District Day Web App link (it ends in /exec).',
+    NOT_DISTRICT_DAY: 'That link is not the District Day script.', DD_KEY_TAKEN: 'District Day already has a phone link from an older setup. See the setup guide.',
+    BAD_DATES: 'Pick a first and last day.', BAD_TIME: 'The end time must be after the start time and within your workday.', NO_WORKDAYS: 'None of those days are on your schedule (weekends and office holidays are skipped).',
+    OVERLAP: 'This overlaps a request you already have.', NO_BALANCE: 'Not enough left for this request.', TOO_LONG: 'Requests can be up to one year long.',
+    NO_TIMEOFF: 'Time Off isn’t set up in Office Hub yet.', CANT_CANCEL: 'This request can’t be cancelled anymore.', NOT_FOUND: 'Not found. Try again in a moment.',
+    NOT_PENDING: 'That request was already decided. Pull to refresh to see it.', SELF_APPROVE: 'Another admin needs to approve your own request.',
+    NEED_TITLE: 'Please enter a title.', NEED_MESSAGE: 'Please enter a message.', TOO_LONG: 'That’s too long for the Office Hub form.', NEED_BOTH: 'Enter both a date and a time, or leave both blank to post now.',
+    BAD_WHEN: 'That date or time is not valid.', PAST_WHEN: 'That time has already passed. Leave the date and time blank to post now, or pick a later time.',
+    NO_STORAGE: 'Office Hub storage isn’t connected on the server yet.', TOO_BIG: 'Office Hub storage is full. Clean up old announcements on the computer first.'
+  };
+  function msg(e) { var c = (e && e.code) || 'ERROR'; if (c === 'BAD_LINK' && e.message && e.message !== 'BAD_LINK') return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
+
+  /* ---------- keypad + PIN entry ---------- */
+  function buildPad(host, onDigit, onDel) {
+    var keys = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['', ''], ['0', ''], ['del', '']];
+    host.innerHTML = keys.map(function (k) {
+      if (k[0] === '') return '<span class="key blank"></span>';
+      if (k[0] === 'del') return '<button type="button" class="key fn" data-k="del" aria-label="Delete">Delete</button>';
+      return '<button type="button" class="key" data-k="' + k[0] + '">' + k[0] + (k[1] ? '<small>' + k[1] + '</small>' : '') + '</button>';
+    }).join('');
+    host.addEventListener('click', function (e) { var b = e.target.closest('[data-k]'); if (!b) return; if (b.dataset.k === 'del') onDel(); else onDigit(b.dataset.k); });
+  }
+  function dots(el, n) { $$('i', el).forEach(function (d, i) { d.classList.toggle('on', i < n); }); }
+  function shake(el) { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); }
+
+  /* ---------- pairing ---------- */
+  var pairPin = '', pairFirst = '', pairBusy = false;
+  function initPair() {
+    var h = {}; (location.hash || '').replace(/^#/, '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) h[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+    if (h.u && A.isUrl(h.u)) $('#pair-url').value = A.cleanUrl(h.u);
+    else if (A.url()) $('#pair-url').value = A.url();
+    if (h.c) $('#pair-code').value = h.c.toUpperCase();
+    if (h.c || h.u) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+    if (!$('#pair-url').value) $('#pair-url-wrap').open = true;
+  }
+  function pairReset() { pairPin = ''; pairFirst = ''; dots($('#pair-dots'), 0); $('#pair-pin-prompt').textContent = 'Create a 4-digit PIN'; }
+  function showPair(note) {
+    show('scr-pair'); loader(false); $('#pair-step-code').hidden = false; $('#pair-step-pin').hidden = true; pairReset();
+    $('#pair-err').textContent = note || '';
+  }
+  function pairNext() {
+    var code = $('#pair-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    var u = $('#pair-url').value.trim();
+    if (code.length !== 8) { $('#pair-err').textContent = 'Enter the 8-character code (for example ABCD-2345).'; return; }
+    if (!A.isUrl(u)) { $('#pair-url-wrap').open = true; $('#pair-err').textContent = MSG.NO_URL; return; }
+    $('#pair-err').textContent = ''; $('#pair-step-code').hidden = true; $('#pair-step-pin').hidden = false; pairReset();
+  }
+  function pairDigit(d) {
+    if (pairBusy || pairPin.length >= 4) return;
+    pairPin += d; dots($('#pair-dots'), pairPin.length);
+    if (pairPin.length < 4) return;
+    if (!pairFirst) { pairFirst = pairPin; pairPin = ''; setTimeout(function () { dots($('#pair-dots'), 0); $('#pair-pin-prompt').textContent = 'Enter the same PIN again'; }, 160); return; }
+    if (pairPin !== pairFirst) { shake($('#pair-dots')); $('#pair-err').textContent = 'The PINs didn’t match. Try again.'; setTimeout(pairReset, 300); return; }
+    pairBusy = true; $('#pair-err').textContent = '';
+    loader(true, 'Pairing this phone…');
+    var code = $('#pair-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    A.pair($('#pair-url').value.trim(), code, pairPin, /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Phone').then(function (j) {
+      pairBusy = false; S.me = j.me; enterMain(true);
+      setTimeout(function () { toast('This phone is paired. Use your PIN to open Office Hub.'); }, 600);
+    }, function (e) {
+      pairBusy = false; loader(false);
+      $('#pair-step-code').hidden = false; $('#pair-step-pin').hidden = true; pairReset();
+      $('#pair-err').textContent = msg(e);
+    });
+  }
+
+  /* ---------- lock ---------- */
+  var lockPin = '', lockBusy = false;
+  function showLock(note) {
+    stopDrive(); A.setSession(null);
+    var me = A.ls('me'); $('#lock-hello').textContent = me && me.name ? 'Hi, ' + firstName(me.name) : 'Office Hub';
+    lockPin = ''; dots($('#lock-dots'), 0); $('#lock-err').textContent = note || ''; show('scr-lock'); loader(false);
+  }
+  function lockDigit(d) {
+    if (lockBusy || lockPin.length >= 4) return;
+    lockPin += d; dots($('#lock-dots'), lockPin.length);
+    if (lockPin.length < 4) return;
+    lockBusy = true; var pin = lockPin;
+    A.unlock(pin).then(function (j) { lockBusy = false; S.me = j.me; S.offline = false; enterMain(!S.loadedOnce); }, function (e) {
+      if (e.code === 'OFFLINE' || e.code === 'TIMEOUT' || e.code === 'NO_ADDON') {
+        return A.checkPinOffline(pin).then(function (ok) {
+          lockBusy = false;
+          if (ok) { S.offline = true; S.me = A.ls('me'); enterMain(false); return; }
+          lockPin = ''; dots($('#lock-dots'), 0); shake($('#lock-dots')); $('#lock-err').textContent = e.code === 'NO_ADDON' ? MSG.NO_ADDON : 'No connection, and that PIN didn’t match this phone.';
+        });
+      }
+      lockBusy = false; lockPin = ''; dots($('#lock-dots'), 0); shake($('#lock-dots'));
+      if (e.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); return; }
+      $('#lock-err').textContent = e.code === 'BAD_PIN' ? 'Wrong PIN.' + (e.left ? ' ' + e.left + (e.left === 1 ? ' try' : ' tries') + ' left before this phone is signed out.' : '') : msg(e);
+    });
+  }
+
+  /* ---------- main ---------- */
+  function enterMain(withLoader) {
+    S.me = S.me || A.ls('me');
+    S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
+    S.tab = A.ls('tab') || 'hub';
+    show('scr-main'); setTab(S.tab, true);
+    $('#offline-bar').hidden = !S.offline;
+    renderAll();
+    if (S.offline) { loader(false); return; }
+    if (withLoader || !S.loadedOnce) loader(true, 'Loading Office Hub…');
+    refresh(true).then(function () { S.loadedOnce = true; loader(false); });
+    clearInterval(S.refreshT);
+    S.refreshT = setInterval(function () { if (!document.hidden && A.getSession()) refresh(false); }, C.REFRESH_MS || 60000);
+    flushArrivals();
+  }
+  function refresh(full) {
+    if (!A.getSession()) return Promise.resolve();
+    var jobs = [
+      A.call({ a: 'hub' }).then(function (j) { S.hub = j; A.ls('cache.hub', j); }),
+      A.call({ a: 'to.view' }).then(function (j) { S.to = j; A.ls('cache.to', j); }),
+      A.call({ a: 'dd.feed' }).then(function (j) { S.feed = j; A.ls('cache.feed', j); return loadDay(); })
+    ];
+    return Promise.all(jobs.map(function (p) { return p.then(function () { return null; }, function (e) { return e; }); })).then(function (errs) {
+      var bad = errs.filter(Boolean);
+      var lockErr = bad.filter(function (e) { return e.code === 'LOCKED' || e.code === 'REVOKED'; })[0];
+      if (lockErr) { if (lockErr.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); } else showLock('Please unlock again.'); return; }
+      var off = bad.filter(function (e) { return e.code === 'OFFLINE' || e.code === 'TIMEOUT'; }).length === 3;
+      S.offline = off; $('#offline-bar').hidden = !off;
+      S.ddErr = errs[2] && errs[2].code; S.hubErr = errs[0] && errs[0].code; S.toErr = errs[1] && errs[1].code;
+      if (full && bad.length && !off) { var e0 = bad.filter(function (e) { return e.code !== 'DD_NOT_CONNECTED'; })[0]; if (e0) toast(msg(e0), true); }
+      renderAll();
+    });
+  }
+  function upcoming() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date >= t; }); }
+  function pastDays() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date < t; }).reverse(); }
+  function pickDefault() {
+    var up = upcoming(), all = (S.feed && S.feed.days) || [];
+    if (S.sel && all.some(function (d) { return d.id === S.sel; })) return S.sel;
+    S.sel = up.length ? up[0].id : null; return S.sel;
+  }
+  function loadDay() {
+    var id = pickDefault(); if (!id) return Promise.resolve();
+    return A.call({ a: 'dd.day', id: id }).then(function (j) {
+      S.days[id] = j.day; var keep = {}; Object.keys(S.days).slice(-6).forEach(function (k) { keep[k] = S.days[k]; }); S.days = keep; A.ls('cache.days', S.days);
+    }, function () {});
+  }
+  function setTab(t, quiet) {
+    S.tab = t; A.ls('tab', t);
+    $$('.tab').forEach(function (b) { b.classList.toggle('is-active', b.dataset.tab === t); });
+    $$('.tab-page').forEach(function (p) { p.hidden = p.dataset.page !== t; });
+    if (!quiet) window.scrollTo(0, 0);
+    if (t === 'day') renderDay();
+  }
+  function renderAll() { renderHub(); renderDay(); renderOff(); }
+  function gearBtn() { return '<button type="button" class="icon-btn" data-act="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>'; }
+
+  /* ---------- Office Hub tab ---------- */
+  function whoOutRows(list) {
+    var t = today();
+    return list.map(function (w) {
+      var isNow = w.start <= t && w.end >= t;
+      var when = w.mode === 'custom' ? fShort(w.start) + ' · ' + fHM(w.from) + '–' + fHM(w.to) : fRange(w.start, w.end);
+      var tag = w.kind === 'wfh' ? (isNow ? 'Working from home' : 'WFH') : (isNow ? (w.end > t ? 'Back ' + fShort(addDays(w.end, 1)).replace(/^\w+, /, '') : 'Out today') : 'Out');
+      return '<li><div class="row-main"><div class="row-title">' + esc(w.name) + (w.me ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div><div class="row-sub">' + esc(when) + '</div></div><div class="row-side"><span class="badge ' + (isNow ? 'ok' : '') + '">' + esc(tag) + '</span></div></li>';
+    }).join('');
+  }
+  function renderHub() {
+    var el = $('#page-hub'), h = S.hub || {}, me = S.me || {};
+    var html = '<div class="page-head"><div><h1>Office Hub</h1><p class="page-sub">' + esc(greet() + (me.name ? ', ' + firstName(me.name) : '')) + ' · ' + esc(fShort(today())) + '</p></div>' + gearBtn() + '</div>';
+    if (!standalone()) html += '<div class="hint"><span>📲</span><span>Add Office Hub to your Home Screen: tap <b>Share</b>, then <b>Add to Home Screen</b>. It opens full screen like an app.</span></div>';
+    var up = upcoming()[0];
+    if (up) {
+      var meets = (up.items || []).filter(function (i) { return i.k === 'meeting'; }).length;
+      var sl = locOf(up.start).label;
+      html += '<button type="button" class="card" data-act="open-day" data-id="' + esc(up.id) + '" style="text-align:left;cursor:pointer;font:inherit;width:100%"><div class="card-head"><h2>Next District Day</h2><span class="badge ok">Finalized</span></div>' +
+        '<div class="row-title">' + esc(up.date === today() ? 'Today' : fShort(up.date)) + (up.title ? ' · ' + esc(up.title) : '') + '</div><div class="row-sub">Leave ' + esc(sl === 'Home' ? 'home' : sl) + ' ' + esc(fT(up.leaveAt)) + ' · ' + meets + ' meeting' + (meets === 1 ? '' : 's') + ' · back about ' + esc(fT(up.arriveEnd)) + '</div></button>';
+    }
+    var wo = h.whoOut || [];
+    html += '<div class="card"><div class="card-head"><h2>Who’s out</h2><span class="muted" style="font-size:12.5px">Next 2 weeks</span></div>' + (wo.length ? '<ul class="rows">' + whoOutRows(wo.slice(0, 8)) + '</ul>' : '<p class="empty">Everyone is in.</p>') + '</div>';
+    var ann = h.announcements || [];
+    html += '<div class="card"><div class="card-head"><h2>Announcements</h2>' + (h.canPost ? '<button type="button" class="btn small" data-act="ann-new"' + (S.offline ? ' disabled' : '') + '>New announcement</button>' : '') + '</div>' + (ann.length ? '<ul class="rows">' + ann.slice(0, 6).map(function (a, i) {
+      var long = (a.message || '').length > 160, open = S.annOpen[a.id];
+      var when = a.created ? stamp(a.created.length > 10 ? a.created : a.created + 'T18:00:00Z').replace(/, \d.*$/, '') : '';
+      return '<li><div class="row-main"><div class="row-title">' + esc(a.title) + '</div><div class="row-sub">' + esc([a.author, when].filter(Boolean).join(' · ')) + '</div>' +
+        (a.message ? '<p class="ann-msg">' + esc(long && !open ? a.message.slice(0, 150) + '…' : a.message) + '</p>' + (long ? '<button type="button" class="ann-more" data-act="ann" data-id="' + esc(a.id) + '">' + (open ? 'Show less' : 'Read more') + '</button>' : '') : '') +
+        (a.url ? '<div style="margin-top:6px"><a class="doc-open" href="' + esc(a.url) + '" target="_blank" rel="noopener">Open link ›</a></div>' : '') + '</div>' + (i === 0 ? '<div class="row-side"><span class="badge">New</span></div>' : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="empty">No announcements right now.</p>') + '</div>';
+    var docs = h.documents || [];
+    var cats = ['All'].concat(docs.map(function (d) { return d.category; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }));
+    if (cats.indexOf(S.docCat) < 0) S.docCat = 'All';
+    var shown = docs.filter(function (d) { return S.docCat === 'All' || d.category === S.docCat; });
+    var toSign = docs.filter(function (d) { return d.needsSign; }).length;
+    html += '<div class="card"><div class="card-head"><h2>Documents</h2>' + (toSign ? '<span class="badge pend">' + toSign + ' to sign</span>' : '') + '</div>' +
+      (docs.length ? '<div class="chips">' + cats.map(function (c) { return '<button type="button" class="chip' + (c === S.docCat ? ' is-active' : '') + '" data-act="cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') + '</div><ul class="rows">' + shown.slice(0, 20).map(function (d) {
+        return '<li><div class="row-main"><div class="row-title">' + esc(d.title) + '</div><div class="row-sub">' + esc(d.needsSign ? 'Please sign in Office Hub on a computer' : (d.desc || d.category)) + '</div></div><div class="row-side">' + (d.url ? '<a class="doc-open" href="' + esc(d.url) + '" target="_blank" rel="noopener">Open ›</a>' : '') + (d.needsSign ? '<span class="badge pend">Sign</span>' : '<span class="badge off">' + esc(d.category) + '</span>') + '</div></li>';
+      }).join('') + '</ul>' : '<p class="empty">No documents yet.</p>') + '</div>';
+    var hol = h.holidays || [];
+    if (hol.length) html += '<div class="card"><div class="card-head"><h2>Office holidays</h2></div><ul class="rows">' + hol.map(function (x) {
+      return '<li><div class="row-main"><div class="row-title">' + esc(x.name) + '</div><div class="row-sub">' + esc(fRange(x.date, x.end || x.date)) + '</div></div><div class="row-side"><span class="badge ' + (x.closed ? '' : 'off') + '">' + (x.ptoa ? 'PTOA' : x.closed ? 'Office closed' : 'Workday') + '</span></div></li>';
+    }).join('') + '</ul></div>';
+    if (!S.hub && !S.offline) html += '<p class="empty" style="text-align:center">' + esc(S.hubErr ? msg({ code: S.hubErr }) : 'Loading…') + '</p>';
+    el.innerHTML = html;
+  }
+
+  /* ---------- District Day tab ---------- */
+  function locOf(v) { v = String(v || '').toLowerCase(); return (v === 'pr' || v.indexOf('park') >= 0) ? LOCS.pr : LOCS.home; }
+  function dayModel(d) {
+    var items = (d.items || []).map(function (x) { return Object.assign({}, x); }), meetings = [], leaveFor = null, n = 0;
+    items.forEach(function (it) {
+      if (it.k === 'drive' && leaveFor == null) leaveFor = it.at;
+      if (it.k === 'meeting') { n++; it.key = 'm' + n; it.n = n; it.leaveBy = leaveFor; leaveFor = null; meetings.push(it); }
+      if (it.k === 'break') { it.leaveBy = leaveFor; leaveFor = null; }
+    });
+    var arr = Object.assign({}, (d.arrivals || {}), (A.ls('arrivals') || {})[d.id] || {});
+    meetings.forEach(function (m) { m.arrived = arr['arr-' + m.key] || null; });
+    return { items: items, meetings: meetings, start: locOf(d.start), end: locOf(d.end) };
+  }
+  function nextMeeting(M, t) { return M.meetings.filter(function (m) { return !m.arrived && (m.departAt == null || t < m.departAt); })[0] || null; }
+  function appleMaps(lat, lon, label, addr) {
+    if (lat != null && lon != null) return 'https://maps.apple.com/?daddr=' + lat + ',' + lon + '&dirflg=d' + (label ? '&q=' + encodeURIComponent(label) : '');
+    return 'https://maps.apple.com/?daddr=' + encodeURIComponent(addr || '') + '&dirflg=d';
+  }
+  function placeName(L) { return L.label === 'Home' ? 'home' : L.label; }
+  function heroHtml(d, M) {
+    var t = today(), m = nowMin(), first = M.meetings[0];
+    if (d.date > t) {
+      var dd = pd(d.date);
+      return '<div class="hero"><p class="eyebrow">' + esc(DWL[dd.getDay()] + ', ' + MS[dd.getMonth()] + ' ' + dd.getDate()) + '</p><h2>Leave ' + esc(placeName(M.start)) + ' at ' + esc(fT(d.leaveAt)) + '</h2>' +
+        '<p class="sub">' + M.meetings.length + ' meeting' + (M.meetings.length === 1 ? '' : 's') + (first ? ' · first: ' + esc(first.title) + ' at ' + esc(fT(first.by)) : '') + ' · back about ' + esc(fT(d.arriveEnd)) + '</p>' +
+        '<div class="actions">' + (first ? '<a class="btn on-navy" href="' + esc(appleMaps(first.lat, first.lon, first.title, first.addr)) + '" target="_blank" rel="noopener">Preview route</a>' : '<span></span>') + '<button type="button" class="btn on-navy alt" data-act="jump-tl">Full schedule</button></div></div>';
+    }
+    if (d.date < t) {
+      var done = M.meetings.filter(function (x) { return x.arrived; }).length;
+      return '<div class="hero"><p class="eyebrow">Past day</p><h2>' + esc(fShort(d.date)) + (d.title ? ' · ' + esc(d.title) : '') + '</h2><p class="sub">' + done + ' of ' + M.meetings.length + ' check-ins recorded.</p></div>';
+    }
+    var nx = nextMeeting(M, m);
+    if (!nx) {
+      var endT = fT(d.arriveEnd);
+      return '<div class="hero"><p class="eyebrow">' + (m < (d.arriveEnd || 0) ? 'Last stop done' : 'Day complete') + '</p><h2>Drive ' + esc(M.end.label === 'Home' ? 'home' : 'to ' + M.end.label) + '</h2>' +
+        '<p class="big">' + esc(endT.replace(/ (AM|PM)$/, '')) + '<small>' + esc((endT.match(/AM|PM/) || [''])[0]) + '</small></p><p class="sub">expected arrival · ' + esc(M.end.addr) + '</p>' +
+        '<div class="actions" style="grid-template-columns:1fr"><a class="btn on-navy" href="' + esc(appleMaps(M.end.lat, M.end.lon, M.end.label)) + '" target="_blank" rel="noopener">Navigate</a></div></div>';
+    }
+    var before = nx.leaveBy != null && m < nx.leaveBy;
+    var target = before ? nx.leaveBy : nx.by, left = target - m;
+    var late = !before && m > nx.by;
+    var eyebrow = before ? 'Leave ' + (nx.n === 1 ? placeName(M.start) + ' ' : '') + 'by ' + fT(nx.leaveBy) : 'Arrive by ' + fT(nx.by);
+    var big = late ? 'Now' : fDur(left);
+    var bigHtml = esc(big).replace(/(\d+) (hr|min)/g, '$1<small>$2</small>');
+    return '<div class="hero"><p class="eyebrow">' + esc(eyebrow) + '</p><h2>' + esc(nx.title || 'Meeting') + '</h2><p class="big">' + bigHtml + '</p>' +
+      '<p class="sub">' + (before ? 'until you leave' : late ? 'you’re due now' : 'until you arrive') + (nx.addr ? ' · ' + esc(nx.addr) : '') + '</p>' +
+      (late ? '<span class="late">Running ' + esc(fDur(m - nx.by)) + ' late</span>' : '') +
+      '<div class="actions"><a class="btn on-navy" href="' + esc(appleMaps(nx.lat, nx.lon, nx.title, nx.addr)) + '" target="_blank" rel="noopener">Navigate</a><button type="button" class="btn on-navy alt" data-act="arrive" data-key="' + nx.key + '">I’ve arrived</button></div>' +
+      (nx.wear ? '<div class="arrived"><b>Wear:</b> ' + esc(nx.wear) + '</div>' : '') + '</div>';
+  }
+  function timelineHtml(d, M) {
+    var rows = [], isToday = d.date === today();
+    rows.push('<li class="k-start"><div class="t">' + esc(fT(d.leaveAt)) + '</div><div class="dot"></div><div><div class="tt">Leave ' + esc(M.start.label) + '</div><div class="ts">' + esc(M.start.addr) + '</div></div></li>');
+    M.items.forEach(function (it) {
+      if (it.k === 'drive') rows.push('<li class="k-drive"><div class="t"></div><div class="dot"></div><div><div class="tt">Drive to ' + esc(it.to || 'next stop') + ' · ' + esc(fDur((it.end || 0) - (it.at || 0))) + (it.miles ? ' · ' + it.miles + ' mi' : '') + '</div></div></li>');
+      else if (it.k === 'meeting') rows.push('<li class="k-meeting' + (it.arrived ? ' done' : '') + '"><div class="t">' + esc(fT(it.by)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || 'Meeting') + (it.arrived ? ' <span class="badge ok">Arrived ' + esc(stamp(it.arrived.at).replace(/^\w+ \d+, /, '')) + '</span>' : '') + '</div>' +
+        '<div class="ts">' + esc(it.addr || '') + '</div>' + (it.wear ? '<div class="ts">Wear: ' + esc(it.wear) + '</div>' : '') + (it.desc ? '<div class="ts">' + esc(it.desc) + '</div>' : '') + (it.notes ? '<div class="ts"><b>Notes:</b> ' + esc(it.notes) + '</div>' : '') +
+        (it.leaveBy != null ? '<div class="ts">Leave by ' + esc(fT(it.leaveBy)) + (it.departAt ? ' · done about ' + esc(fT(it.departAt)) : '') + '</div>' : '') +
+        '<div class="acts"><a class="btn small" href="' + esc(appleMaps(it.lat, it.lon, it.title, it.addr)) + '" target="_blank" rel="noopener">Navigate</a>' + (!it.arrived && isToday ? '<button type="button" class="btn small" data-act="arrive" data-key="' + it.key + '">I’ve arrived</button>' : '') + '</div></div></li>');
+      else if (it.k === 'charge') rows.push('<li class="k-charge"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">⚡ Charge · ' + esc(it.title || 'DC fast charger') + '</div><div class="ts">' + esc(it.addr || '') + (it.mins ? ' · about ' + esc(fDur(it.mins)) : '') + '</div></div></li>');
+      else if (it.k === 'break') rows.push('<li class="k-break"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || (it.type === 'lunch' ? 'Lunch' : 'Break')) + ' <span class="badge off">' + (it.type === 'lunch' ? 'Lunch' : 'Break') + '</span></div><div class="ts">' + esc([it.addr, it.dur ? fDur(it.dur) : '', it.notes].filter(Boolean).join(' · ')) + '</div></div></li>');
+    });
+    rows.push('<li class="k-end"><div class="t">' + esc(fT(d.arriveEnd)) + '</div><div class="dot"></div><div><div class="tt">Arrive ' + esc(M.end.label) + '</div><div class="ts">' + esc(M.end.addr) + '</div></div></li>');
+    return '<div class="card" id="tl-card"><div class="card-head"><h2>Schedule</h2><span class="muted" style="font-size:12.5px;text-align:right">' + esc(d.totals || '') + '</span></div><ul class="tl">' + rows.join('') + '</ul></div>';
+  }
+  function chargersHtml(d, M) {
+    var ch = M.items.filter(function (i) { return i.k === 'charge'; });
+    if (!ch.length) return '';
+    var det = d.chargeStops || [];
+    return '<div class="card"><div class="card-head"><h2>Chargers</h2><span class="badge ok">' + ch.length + ' stop' + (ch.length === 1 ? '' : 's') + '</span></div><ul class="rows">' + ch.map(function (c, i) {
+      var s = det[i] || {};
+      var line = [s.network, s.kw ? 'up to ' + s.kw + ' kW' : '', s.connector, (s.arrivePct != null && s.departPct != null) ? Math.round(s.arrivePct) + '% → ' + Math.round(s.departPct) + '%' : ''].filter(Boolean).join(' · ');
+      return '<li class="charger"><div class="row-main"><div class="row-title">' + esc(c.title || s.name || 'DC fast charger') + '</div><div class="row-sub">' + esc(c.addr || '') + '</div>' + (line ? '<div class="row-sub">' + esc(line) + '</div>' : '') + '<div class="row-sub">Arrive ' + esc(fT(c.at)) + (c.mins ? ' · charge about ' + esc(fDur(c.mins)) : '') + '</div></div><div class="row-side"><a class="btn small" href="' + esc(appleMaps(c.lat, c.lon, c.title, c.addr)) + '" target="_blank" rel="noopener">Navigate</a></div></li>';
+    }).join('') + '</ul></div>';
+  }
+  function driveSub() { return S.drive ? (S.wake ? 'Screen stays on. ' : '') + 'Checks you in automatically when you reach the next meeting.' : 'Keeps the screen on and checks you in when you arrive. Works while the app is open.'; }
+  function renderDay() {
+    var el = $('#page-day'); if (!el) return;
+    var t = today(), up = upcoming(), past = pastDays();
+    var html = '<div class="page-head"><div><h1>District Day</h1><p class="page-sub">Finalized days · read-only</p></div>' + gearBtn() + '</div>';
+    if (!S.feed) {
+      html += '<div class="card"><p class="empty">' + esc(S.ddErr ? msg({ code: S.ddErr }) : (S.offline ? 'No saved copy on this phone yet.' : 'Loading…')) + '</p></div>';
+      dropMap(); el.innerHTML = html; return;
+    }
+    var sel = pickDefault();
+    var pills = up.map(function (d) { return '<button type="button" class="day-pill' + (d.id === sel ? ' is-active' : '') + '" data-act="day" data-id="' + esc(d.id) + '"><b>' + esc(d.date === t ? 'Today' : fShort(d.date)) + '</b><span>Finalized</span></button>'; });
+    if (S.past) pills = pills.concat(past.slice(0, 10).map(function (d) { return '<button type="button" class="day-pill past' + (d.id === sel ? ' is-active' : '') + '" data-act="day" data-id="' + esc(d.id) + '"><b>' + esc(fShort(d.date)) + '</b><span>Past</span></button>'; }));
+    if (past.length) pills.push('<button type="button" class="chip' + (S.past ? ' is-active' : '') + '" data-act="past" style="align-self:center">Past days</button>');
+    if (pills.length) html += '<div class="day-pills">' + pills.join('') + '</div>';
+    var base = (S.feed.days || []).filter(function (d) { return d.id === sel; })[0];
+    if (!base) {
+      html += '<div class="card" style="text-align:center;padding:26px 18px"><h2 style="font-size:18px">No finalized day yet</h2><p class="empty">When the office clicks <b>Finalize</b> in the District Day planner, the day shows up here with leave-by times, the route and chargers. Drafts are never sent to phones.</p></div>';
+      dropMap(); el.innerHTML = html; return;
+    }
+    var d = Object.assign({}, base, S.days[sel] || {});
+    var M = dayModel(d);
+    html += heroHtml(d, M);
+    var arrived = M.meetings.filter(function (x) { return x.arrived; }).length;
+    html += '<div class="stats"><div class="stat"><b>' + arrived + '/' + M.meetings.length + '</b><span>Arrived</span></div><div class="stat"><b>' + esc(fT(d.leaveAt)) + '</b><span>Leave</span></div><div class="stat"><b>' + esc(fT(d.arriveEnd)) + '</b><span>' + (M.end.label === 'Home' ? 'Home by' : 'Back by') + '</span></div></div>';
+    if (d.date === t) html += '<div class="card drive-bar"><div class="row-main"><div class="row-title">Drive mode</div><div class="row-sub" id="drive-sub">' + esc(driveSub()) + '</div></div><label class="switch"><input type="checkbox" id="drive-sw"' + (S.drive ? ' checked' : '') + ' aria-label="Drive mode"><span></span></label></div>';
+    html += '<div class="card map-card"><div class="map" id="day-map" role="img" aria-label="Route map"></div><div class="map-foot"><span id="map-note">' + esc(M.meetings.length + ' meeting' + (M.meetings.length === 1 ? '' : 's') + (d.vehicle === 'tesla' ? ' · Tesla' : ' · Gas car')) + '</span><span>Map: OpenFreeMap</span></div></div>';
+    html += chargersHtml(d, M);
+    html += timelineHtml(d, M);
+    html += '<p class="readonly-note">Read-only. Changes are made in the District Day planner on Trello and show here after the office finalizes again.</p>';
+    dropMap(); el.innerHTML = html;
+    var sw = $('#drive-sw'); if (sw) sw.addEventListener('change', function () { if (sw.checked) startDrive(); else stopDrive(true); });
+    if (S.tab === 'day') drawMap(d, M);
+  }
+
+  /* ---------- map (Leaflet + OpenFreeMap vector style, Apple Maps look; never Google) ---------- */
+  var mapLib = null, map = null, mapLayers = null, meMarker = null, mapHost = null;
+  function dropMap() { if (map) { try { map.remove(); } catch (e) {} } map = null; mapHost = null; meMarker = null; }
+  function loadCss(href) { if ($('link[href="' + href + '"]')) return; var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = href; document.head.appendChild(l); }
+  function loadJs(src) { return new Promise(function (res, rej) { var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+  function ensureMapLib() {
+    if (mapLib) return mapLib;
+    loadCss('vendor/leaflet.css?v=1'); loadCss('vendor/maplibre-gl.css?v=1');
+    mapLib = loadJs('vendor/leaflet.js?v=1').then(function () { return loadJs('vendor/maplibre-gl.js?v=1'); }).then(function () { return loadJs('vendor/maplibre-gl-leaflet.js?v=1'); }).catch(function () { return null; });
+    return mapLib;
+  }
+  function routeCoords(d, M) {
+    var pts = [[M.start.lat, M.start.lon]];
+    M.items.forEach(function (it) { if ((it.k === 'meeting' || it.k === 'charge' || it.k === 'break') && it.lat != null && it.lon != null) pts.push([it.lat, it.lon]); });
+    pts.push([M.end.lat, M.end.lon]);
+    return pts;
+  }
+  function getRoute(d, pts) {
+    var key = d.id + '|' + (d.finalizedAt || '') + '|' + pts.length, cache = A.ls('routes') || {};
+    if (cache[key]) return Promise.resolve({ line: cache[key], real: true });
+    var url = (C.ROUTER || 'https://router.project-osrm.org/route/v1/driving/') + pts.map(function (p) { return p[1] + ',' + p[0]; }).join(';') + '?overview=full&geometries=geojson';
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var tm = setTimeout(function () { if (ctrl) ctrl.abort(); }, 12000);
+    return fetch(url, { signal: ctrl ? ctrl.signal : undefined, credentials: 'omit' }).then(function (r) { return r.json(); }).then(function (j) {
+      clearTimeout(tm);
+      var c = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates;
+      if (!c || !c.length) throw new Error('no route');
+      var step = Math.max(1, Math.floor(c.length / 1500)), line = [];
+      for (var i = 0; i < c.length; i += step) line.push([Math.round(c[i][1] * 1e5) / 1e5, Math.round(c[i][0] * 1e5) / 1e5]);
+      line.push([c[c.length - 1][1], c[c.length - 1][0]]);
+      var keys = Object.keys(cache); if (keys.length > 5) delete cache[keys[0]];
+      cache[key] = line; A.ls('routes', cache);
+      return { line: line, real: true };
+    }).catch(function () { clearTimeout(tm); return { line: pts, real: false }; });
+  }
+  function pin(lat, lon, lab, kind) {
+    var L = window.L;
+    return L.marker([lat, lon], { keyboard: false, icon: L.divIcon({ className: 'ohp-pin k-' + kind, html: '<span>' + lab + '</span>', iconSize: [26, 26], iconAnchor: [13, 13] }) });
+  }
+  function drawMap(d, M) {
+    var host = $('#day-map'); if (!host) return;
+    ensureMapLib().then(function () {
+      var L = window.L; if (!L || !document.body.contains(host)) return;
+      if (!map || mapHost !== host) {
+        dropMap();
+        map = L.map(host, { zoomControl: false, attributionControl: true, scrollWheelZoom: false });
+        mapHost = host;
+        var gl = false;
+        try { var c = document.createElement('canvas'); gl = !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) {}
+        if (gl && typeof L.maplibreGL === 'function') {
+          L.maplibreGL({ style: C.MAP_STYLE || 'https://tiles.openfreemap.org/styles/liberty', attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://openfreemap.org/">OpenFreeMap</a>' }).addTo(map);
+        } else { var n = $('#map-note'); if (n) n.textContent = 'Street map needs a newer phone; route and stops shown.'; }
+        if (!navigator.onLine) { var n0 = $('#map-note'); if (n0) n0.textContent = 'Offline: street map may be blank; route and stops shown.'; }
+        mapLayers = L.layerGroup().addTo(map);
+      }
+      mapLayers.clearLayers();
+      var pts = routeCoords(d, M);
+      var bounds = L.latLngBounds(pts);
+      map.fitBounds(bounds, { padding: [28, 28], maxZoom: 13 });
+      var myMap = map;
+      getRoute(d, pts).then(function (r) {
+        if (map !== myMap || !document.body.contains(host)) return;
+        L.polyline(r.line, { color: '#ffffff', weight: 8, opacity: .95, lineJoin: 'round', lineCap: 'round' }).addTo(mapLayers);
+        L.polyline(r.line, { color: '#007AFF', weight: 4.5, opacity: 1, lineJoin: 'round', lineCap: 'round', dashArray: r.real ? null : '6 8' }).addTo(mapLayers);
+        pin(M.start.lat, M.start.lon, 'S', 'start').addTo(mapLayers);
+        M.items.forEach(function (it) {
+          if (it.lat == null || it.lon == null) return;
+          if (it.k === 'meeting') pin(it.lat, it.lon, String(it.n), it.arrived ? 'done' : 'meet').addTo(mapLayers);
+          else if (it.k === 'charge') pin(it.lat, it.lon, '⚡', 'charge').addTo(mapLayers);
+          else if (it.k === 'break') pin(it.lat, it.lon, it.type === 'lunch' ? 'L' : 'B', 'break').addTo(mapLayers);
+        });
+        if (Math.abs(M.end.lat - M.start.lat) > 1e-4 || Math.abs(M.end.lon - M.start.lon) > 1e-4) pin(M.end.lat, M.end.lon, 'E', 'end').addTo(mapLayers);
+        if (!r.real) { var n2 = $('#map-note'); if (n2) n2.textContent = 'Route line is approximate (offline).'; }
+        if (S.pos) showMe();
+        setTimeout(function () { try { map.invalidateSize(); map.fitBounds(bounds, { padding: [28, 28], maxZoom: 13 }); } catch (e) {} }, 60);
+      });
+    });
+  }
+  function showMe() {
+    if (!map || !window.L || !S.pos) return;
+    var ll = [S.pos.lat, S.pos.lon];
+    if (!meMarker) meMarker = window.L.marker(ll, { keyboard: false, icon: window.L.divIcon({ className: 'ohp-me', iconSize: [16, 16], iconAnchor: [8, 8] }) }).addTo(map);
+    else meMarker.setLatLng(ll);
+  }
+
+  /* ---------- check-in + drive mode ---------- */
+  function currentDay() { var b = ((S.feed && S.feed.days) || []).filter(function (d) { return d.id === S.sel; })[0]; return b ? Object.assign({}, b, S.days[S.sel] || {}) : null; }
+  function arrive(key, auto) {
+    var d = currentDay(); if (!d) return;
+    var M = dayModel(d), m = M.meetings.filter(function (x) { return x.key === key; })[0]; if (!m || m.arrived) return;
+    var local = A.ls('arrivals') || {}; local[d.id] = local[d.id] || {};
+    local[d.id]['arr-' + key] = { at: now().toISOString(), by: (S.me && S.me.name) || '', pending: true }; A.ls('arrivals', local);
+    var q = A.ls('arrq') || []; q.push({ dayId: d.id, key: key, title: m.title, lat: S.pos ? S.pos.lat : m.lat, lon: S.pos ? S.pos.lon : m.lon, addr: m.addr, auto: !!auto }); A.ls('arrq', q);
+    renderDay(); toast((auto ? 'You’ve arrived at ' : 'Checked in at ') + (m.title || 'the meeting') + '.');
+    flushArrivals();
+  }
+  var flushing = false;
+  function flushArrivals() {
+    var q = A.ls('arrq') || []; if (flushing || !q.length || !A.getSession()) return;
+    var item = q[0]; flushing = true;
+    A.call({ a: 'dd.checkin', dayId: item.dayId, key: item.key, title: item.title, lat: item.lat, lon: item.lon, addr: item.addr, auto: item.auto }).then(function () {
+      flushing = false;
+      var q2 = A.ls('arrq') || []; q2.shift(); A.ls('arrq', q2);
+      var local = A.ls('arrivals') || {}; if (local[item.dayId] && local[item.dayId]['arr-' + item.key]) delete local[item.dayId]['arr-' + item.key].pending; A.ls('arrivals', local);
+      flushArrivals();
+    }, function (e) {
+      flushing = false;
+      if (e && (e.code === 'BAD_REQUEST' || e.code === 'NOT_FOUND')) { var q3 = A.ls('arrq') || []; q3.shift(); A.ls('arrq', q3); }
+    });
+  }
+  function startDrive() {
+    S.drive = true;
+    if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; w.addEventListener('release', function () { S.wake = null; }); renderDayLite(); }, function () {});
+    if ('geolocation' in navigator) {
+      S.watch = navigator.geolocation.watchPosition(function (p) {
+        S.pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }; showMe();
+        var d = currentDay(); if (!d || d.date !== today()) return;
+        var nx = nextMeeting(dayModel(d), nowMin());
+        if (nx && nx.lat != null && hav([S.pos.lat, S.pos.lon], [nx.lat, nx.lon]) <= Math.max(150, Math.min(300, S.pos.acc || 0))) arrive(nx.key, true);
+      }, function () { toast('Location is off, so automatic check-in won’t work. You can still tap “I’ve arrived”.', true); }, { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 });
+    }
+    renderDayLite();
+  }
+  function stopDrive(rerender) {
+    S.drive = false;
+    if (S.wake) { try { S.wake.release(); } catch (e) {} S.wake = null; }
+    if (S.watch != null && navigator.geolocation) { navigator.geolocation.clearWatch(S.watch); S.watch = null; }
+    if (rerender) renderDayLite();
+  }
+  function renderDayLite() { var sw = $('#drive-sw'); if (sw) sw.checked = S.drive; var sub = $('#drive-sub'); if (sub) sub.textContent = driveSub(); }
+
+  /* ---------- Time Off tab ---------- */
+  var ST = { pending: ['pend', 'Pending'], approved: ['ok', 'Approved'], rejected: ['off', 'Not approved'], denied: ['off', 'Not approved'], cancelled: ['off', 'Cancelled'] };
+  function reqWhen(r) { return r.mode === 'custom' ? fShort(r.start) + ' · ' + fHM(r.from) + '–' + fHM(r.to) : fRange(r.start, r.end); }
+  function reqAmount(r) { return r.mode === 'custom' ? num(r.hours) + ' hr' : dy(r.days); }
+  function reqRow(r) {
+    var s = ST[r.status] || ['off', r.status];
+    var sub = [reqAmount(r), r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : ''].filter(Boolean).join(' · ');
+    return '<li><div class="row-main"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(sub) + '</div>' +
+      (r.reason ? '<div class="row-sub">“' + esc(r.reason) + '”</div>' : '') + (r.note && r.status !== 'cancelled' ? '<div class="row-sub"><b>Note:</b> ' + esc(r.note) + '</div>' : '') +
+      (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') +
+      '</div><div class="row-side"><span class="badge ' + s[0] + '">' + esc(s[1]) + '</span></div></li>';
+  }
+  function balCard(p) {
+    var b = p.balance || {};
+    if (b.none || p.limit == null) return '<div class="bal"><div class="n">' + esc(num(b.used || 0)) + '<small> used</small></div><div class="l">' + esc(p.name) + '</div><div class="s">No limit' + (b.pend ? ' · ' + esc(dy(b.pend)) + ' pending' : '') + '</div></div>';
+    var left = b.remaining - (b.pend || 0);
+    return '<div class="bal' + (left < 0 ? ' neg' : '') + '"><div class="n">' + esc(num(left)) + '<small> left</small></div><div class="l">' + esc(p.name) + '</div><div class="s">' + esc(num(b.used)) + ' used of ' + esc(num(b.allow)) + (b.pend ? ' · ' + esc(num(b.pend)) + ' pending' : '') + '</div></div>';
+  }
+  function renderOff() {
+    var el = $('#page-off'); if (!el) return;
+    var to = S.to;
+    var html = '<div class="page-head"><div><h1>Time Off</h1><p class="page-sub">' + esc(to && to.approvers && to.approvers.length ? 'Approved by ' + to.approvers.join(', ') : 'Your requests and balances') + '</p></div>' + gearBtn() + '</div>';
+    if (!to) { el.innerHTML = html + '<div class="card"><p class="empty">' + esc(S.toErr ? msg({ code: S.toErr }) : S.offline ? 'No saved copy on this phone yet.' : 'Loading…') + '</p></div>'; return; }
+    if (to.ready === false && !(to.policies || []).length) { el.innerHTML = html + '<div class="card"><p class="empty">' + esc(MSG.NO_TIMEOFF) + '</p></div>'; return; }
+    if (!to.ready) { el.innerHTML = html + '<div class="card"><p class="empty">This phone isn’t linked to a staff member. Ask the office for a new pairing code.</p></div>'; return; }
+    html += '<button type="button" class="btn primary block" data-act="new-req"' + (S.offline ? ' disabled' : '') + '>Request time off</button>';
+    if (to.canDecide) html += pendingCard(to.pending || []);
+    setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length);
+    var pols = to.policies || [];
+    if (pols.length) html += '<div class="bal-grid">' + pols.map(balCard).join('') + '</div>';
+    var t = today(), reqs = to.requests || [];
+    var open = reqs.filter(function (r) { return (r.status === 'pending' || r.status === 'approved') && r.end >= t; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+    var hist = reqs.filter(function (r) { return open.indexOf(r) < 0; });
+    html += '<div class="card"><div class="card-head"><h2>Upcoming</h2>' + (open.filter(function (r) { return r.status === 'pending'; }).length ? '<span class="badge pend">' + open.filter(function (r) { return r.status === 'pending'; }).length + ' pending</span>' : '') + '</div>' +
+      (open.length ? '<ul class="rows">' + open.map(reqRow).join('') + '</ul>' : '<p class="empty">No upcoming time off.</p>') + '</div>';
+    if (hist.length) html += '<div class="card"><div class="card-head"><h2>History</h2></div><ul class="rows">' + hist.slice(0, 15).map(reqRow).join('') + '</ul></div>';
+    var hol = to.holidays || [];
+    if (hol.length) html += '<div class="card"><div class="card-head"><h2>Office holidays</h2></div><ul class="rows">' + hol.slice(0, 8).map(function (x) {
+      return '<li><div class="row-main"><div class="row-title">' + esc(x.name) + '</div><div class="row-sub">' + esc(fRange(x.date, x.end || x.date)) + '</div></div><div class="row-side"><span class="badge ' + (x.closed ? '' : 'off') + '">' + (x.closed ? 'Office closed' : 'Workday') + '</span></div></li>';
+    }).join('') + '</ul></div>';
+    html += '<p class="readonly-note">' + (to.canDecide ? 'You can approve or reject here or in Office Hub on Trello. The same emails go out either way.' : to.isApprover ? 'Approve requests in Office Hub on Trello or from the calendar.' : 'Requests go to the office for approval. You’ll get an email when they’re decided.') + '</p>';
+    el.innerHTML = html;
+  }
+  function workdayCount(start, end) {
+    var to = S.to || {}, sc = to.schedule || { days: [1, 2, 3, 4, 5], hours: 8 }, closed = {};
+    (to.closedDays || []).forEach(function (d) { closed[d] = 1; });
+    if (!start || !end || end < start) return 0;
+    var n = 0, d = start, guard = 0;
+    while (d <= end && guard++ < 400) { if (sc.days.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }
+    return n;
+  }
+
+  /* ---------- v2: admin approvals (the server re-checks admin rights on every call) ---------- */
+  function setBadge(n) {
+    var tab = $('.tab[data-tab="off"]'); if (!tab) return;
+    var b = $('.tabbadge', tab);
+    if (!n) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('i'); b.className = 'tabbadge'; tab.appendChild(b); }
+    b.textContent = n > 9 ? '9+' : String(n);
+  }
+  function pendingCard(list) {
+    var open = list.filter(function (p) { return p.canDecide; }).length;
+    var h = '<div class="card decide-card"><div class="card-head"><h2>Needs your decision</h2>' + (open ? '<span class="badge pend">' + open + ' waiting</span>' : '') + '</div>';
+    if (!list.length) return h + '<p class="empty">No requests are waiting.</p></div>';
+    return h + '<ul class="rows">' + list.map(function (p) {
+      var amt = p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days), when = reqWhen(p);
+      var extra = [];
+      if (p.left != null) extra.push(num(p.left) + ' ' + p.polName.toLowerCase() + ' left now');
+      if (p.alsoOut && p.alsoOut.length) extra.push('Also out: ' + p.alsoOut.join(', '));
+      return '<li class="pend-item"><div class="row-main"><div class="row-title">' + esc(p.name) + (p.mine ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div>' +
+        '<div class="row-sub">' + esc(p.polName) + ' · ' + esc(when) + ' · ' + esc(amt) + '</div>' +
+        (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') +
+        (extra.length ? '<div class="row-sub">' + esc(extra.join(' · ')) + '</div>' : '') +
+        (p.canDecide ? '<div class="decide-btns"><button type="button" class="btn small primary" data-act="decide" data-kind="approve" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Approve</button><button type="button" class="btn small warn" data-act="decide" data-kind="reject" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Reject</button></div>'
+          : '<div class="row-sub"><i>Another admin needs to approve your own request.</i></div>') + '</div></li>';
+    }).join('') + '</ul></div>';
+  }
+  function openDecide(id, kind) {
+    var p = (((S.to || {}).pending) || []).filter(function (x) { return x.id === id; })[0]; if (!p) return;
+    var ok = kind === 'approve';
+    var amt = p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days);
+    openSheet(ok ? 'Approve request' : 'Reject request',
+      '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + '</div>' +
+      '<div class="f"><label for="dc-note">Note to ' + esc(firstName(p.name) || 'them') + ' (optional)</label><textarea id="dc-note" maxlength="2000" placeholder="' + (ok ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>' +
+      '<p class="muted" style="margin:0;font-size:13px">Office Hub’s usual Time Off emails and calendar updates apply, the same as deciding on Trello.</p><p class="form-error" id="dc-err" role="alert"></p>' +
+      '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="dc-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
+    $('#dc-go').addEventListener('click', function () {
+      var b = $('#dc-go'); b.disabled = true; b.textContent = ok ? 'Approving…' : 'Rejecting…'; $('#dc-err').textContent = '';
+      A.call({ a: 'to.decide', id: id, kind: kind, note: $('#dc-note').value.trim() }).then(function (j) {
+        closeSheet();
+        var m = j.mail || {}, t = (ok ? 'Approved.' : 'Rejected.');
+        if (m.error) t += ' Saved, but the email could not be sent (' + m.error + ').';
+        else if (m.missing && m.missing.length) t += ' No email on file for ' + m.missing.join(', ') + '.';
+        else if (m.sent) t += ' ' + (firstName(p.name) || 'They') + ' will get an email.';
+        toast(t, !!m.error); return refresh(false);
+      }, function (e) {
+        b.disabled = false; b.textContent = ok ? 'Approve' : 'Reject'; $('#dc-err').textContent = msg(e);
+        if (e.code === 'NOT_PENDING' || e.code === 'FORBIDDEN') refresh(false);
+      });
+    });
+  }
+
+  /* ---------- v2: post an announcement (same fields as the Hub's form) ---------- */
+  var annCid = '';
+  function openAnnounce() {
+    annCid = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, 'a').padEnd(8, 'a');
+    openSheet('Post announcement',
+      '<form class="req" id="an-form" novalidate>' +
+      '<div class="f"><label for="an-title">Title</label><input id="an-title" type="text" maxlength="80" placeholder="e.g. Office closed Friday" autocomplete="off"></div>' +
+      '<div class="f"><label for="an-msg">Message <span class="opt" id="an-count">0 / 400</span></label><textarea id="an-msg" maxlength="400" rows="5" placeholder="What should staff know?"></textarea></div>' +
+      '<div class="f"><label for="an-url">Link <span class="opt">(optional, shown as “Click here”)</span></label><input id="an-url" type="text" maxlength="300" inputmode="url" autocapitalize="none" placeholder="https://docs.google.com/forms/…"></div>' +
+      '<details class="office-link" id="an-sched"><summary>Schedule for later (optional)</summary><div class="f2" style="margin-top:8px"><div class="f"><label for="an-date">Date</label><input id="an-date" type="date"></div><div class="f"><label for="an-time">Time</label><input id="an-time" type="time"></div></div>' +
+      '<p class="muted" style="font-size:12.5px;margin:6px 0 0">Times are US Central (Wisconsin). Staff won’t see it, and no email is sent, until then.</p></details>' +
+      '<label class="chk"><input type="checkbox" id="an-notify" checked><span>Notify office <span class="opt">(sends the usual announcement email)</span></span></label>' +
+      '<p class="form-error" id="an-err" role="alert"></p><button type="submit" class="btn primary block">Review</button></form>');
+    var msgEl = $('#an-msg'); msgEl.addEventListener('input', function () { $('#an-count').textContent = msgEl.value.length + ' / 400'; });
+    $('#an-form').addEventListener('submit', function (ev) { ev.preventDefault(); reviewAnnounce(); });
+  }
+  function reviewAnnounce() {
+    var v = { title: $('#an-title').value.trim(), message: $('#an-msg').value.trim(), url: $('#an-url').value.trim(), date: $('#an-date').value, time: $('#an-time').value, notify: $('#an-notify').checked };
+    var err = $('#an-err');
+    if (!v.title) { err.textContent = MSG.NEED_TITLE; return; }
+    if (!v.message) { err.textContent = MSG.NEED_MESSAGE; return; }
+    if ((v.date && !v.time) || (!v.date && v.time)) { err.textContent = MSG.NEED_BOTH; return; }
+    var when = v.date ? fShort(v.date) + ' at ' + fHM(v.time) : '';
+    var body = $('#sheet-body'), keep = body.innerHTML;
+    $('#sheet-title').textContent = when ? 'Schedule announcement?' : 'Post announcement?';
+    body.innerHTML = '<div class="card"><div class="row-title">' + esc(v.title) + '</div><p class="ann-msg">' + esc(v.message) + '</p>' + (v.url ? '<div class="row-sub">' + esc(v.url) + '</div>' : '') + '</div>' +
+      '<p class="summary' + (v.notify ? '' : '') + '">' + (when ? 'Goes live ' + esc(when) + ' (Central). ' + (v.notify ? 'The office email goes out then.' : 'No email.') : 'Posts to Office Hub right now. ' + (v.notify ? '<b>The office will be emailed.</b>' : 'No email will be sent.')) + '</p>' +
+      '<p class="form-error" id="an-err2" role="alert"></p><button type="button" class="btn primary block" id="an-go">' + (when ? 'Schedule' : 'Post now') + '</button><button type="button" class="btn block" id="an-back">Back</button>';
+    $('#an-back').addEventListener('click', function () {
+      body.innerHTML = keep; $('#sheet-title').textContent = 'Post announcement';
+      $('#an-title').value = v.title; $('#an-msg').value = v.message; $('#an-url').value = v.url; $('#an-date').value = v.date; $('#an-time').value = v.time; $('#an-notify').checked = v.notify;
+      if (v.date) $('#an-sched').open = true; $('#an-count').textContent = v.message.length + ' / 400';
+      var m = $('#an-msg'); m.addEventListener('input', function () { $('#an-count').textContent = m.value.length + ' / 400'; });
+      $('#an-form').addEventListener('submit', function (ev) { ev.preventDefault(); reviewAnnounce(); });
+    });
+    $('#an-go').addEventListener('click', function () {
+      var b = $('#an-go'); b.disabled = true; b.textContent = 'Sending…'; $('#an-err2').textContent = '';
+      A.call({ a: 'ann.post', title: v.title, message: v.message, url: v.url, date: v.date, time: v.time, notify: v.notify, cid: annCid }).then(function (j) {
+        closeSheet();
+        var t = j.scheduled ? 'Announcement scheduled.' : 'Announcement posted.';
+        if (j.mailError) t += ' The email step reported a problem (' + j.mailError + '); check Office Hub.';
+        else if (j.emailed) t += ' The office was emailed.';
+        toast(t, !!j.mailError); return refresh(false);
+      }, function (e) {
+        b.disabled = false; b.textContent = when ? 'Schedule' : 'Post now'; $('#an-err2').textContent = msg(e);
+        if (e.code === 'FORBIDDEN') refresh(false);
+      });
+    });
+  }
+
+  /* ---------- sheets ---------- */
+  function openSheet(title, html) { $('#sheet-title').textContent = title; $('#sheet-body').innerHTML = html; $('#sheet-wrap').hidden = false; document.body.classList.add('sheet-open'); }
+  function closeSheet() { $('#sheet-wrap').hidden = true; $('#sheet-body').innerHTML = ''; document.body.classList.remove('sheet-open'); }
+  function openRequest() {
+    var to = S.to || {}, pols = to.policies || [], t = today();
+    if (!pols.length) { toast(MSG.NO_TIMEOFF, true); return; }
+    var sc = to.schedule || { hours: 8 };
+    openSheet('Request time off',
+      '<form class="req" id="req-form" novalidate>' +
+      '<div class="f"><label for="rq-pol">Type</label><select id="rq-pol">' + pols.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="seg" id="rq-mode"><label class="on"><input type="radio" name="rqm" value="full" checked>Full days</label><label><input type="radio" name="rqm" value="custom">Part of a day</label></div>' +
+      '<div class="f2" id="rq-days"><div class="f"><label for="rq-start">First day</label><input type="date" id="rq-start" value="' + t + '" min="' + addDays(t, -31) + '"></div><div class="f"><label for="rq-end">Last day</label><input type="date" id="rq-end" value="' + t + '"></div></div>' +
+      '<div class="f2" id="rq-times" hidden><div class="f"><label for="rq-from">From</label><input type="time" id="rq-from" value="13:00" step="900"></div><div class="f"><label for="rq-to">To</label><input type="time" id="rq-to" value="17:00" step="900"></div></div>' +
+      '<div class="f"><label for="rq-reason">Note for the office (optional)</label><textarea id="rq-reason" maxlength="1000" placeholder="Anything the office should know"></textarea></div>' +
+      '<div class="summary" id="rq-sum"></div><p class="form-error" id="rq-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="rq-go">Send request</button></form>');
+    var f = $('#req-form');
+    function mode() { var c = $('input[name="rqm"]:checked', f); return c ? c.value : 'full'; }
+    function pol() { var id = $('#rq-pol').value; return pols.filter(function (p) { return p.id === id; })[0]; }
+    function upd() {
+      var p = pol(), m = mode();
+      var customOk = p && p.custom; $('#rq-mode').hidden = !customOk; if (!customOk && m === 'custom') { $('input[value="full"]', f).checked = true; m = 'full'; }
+      $$('#rq-mode label').forEach(function (l) { l.classList.toggle('on', $('input', l).checked); });
+      $('#rq-times').hidden = m !== 'custom'; $('#rq-end').closest('.f').hidden = m === 'custom';
+      var s = $('#rq-start').value, e = m === 'custom' ? s : $('#rq-end').value;
+      if (m === 'full' && s && e < s) { $('#rq-end').value = s; e = s; }
+      var n = workdayCount(s, e), sum = $('#rq-sum'), txt, warn = false;
+      if (m === 'custom') {
+        var a = /^(\d\d):(\d\d)/.exec($('#rq-from').value), b = /^(\d\d):(\d\d)/.exec($('#rq-to').value);
+        var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
+        txt = n ? num(hrs) + ' hr on ' + fShort(s) : 'That day isn’t on your schedule.'; warn = !n || hrs <= 0;
+        if (n && hrs > 0) txt += ' (' + dy(hrs / (sc.hours || 8)) + ')';
+      } else { txt = n ? dy(n) + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ', weekends and closed days skipped)' : 'None of those days are on your schedule.'; warn = !n; }
+      if (p && p.limit != null && p.balance && !p.balance.none) {
+        var left = p.balance.remaining - (p.balance.pend || 0);
+        txt += ' · ' + num(left) + ' left';
+      }
+      if (p && p.approvals) txt += ' · needs approval'; else if (p) txt += ' · approved right away';
+      sum.textContent = txt; sum.className = 'summary' + (warn ? ' warn' : '');
+    }
+    f.addEventListener('change', upd); f.addEventListener('input', upd); upd();
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var m = mode(), s = $('#rq-start').value, e = m === 'custom' ? s : $('#rq-end').value;
+      var r = { pol: $('#rq-pol').value, start: s, end: e, mode: m, from: m === 'custom' ? $('#rq-from').value.slice(0, 5) : '', to: m === 'custom' ? $('#rq-to').value.slice(0, 5) : '', reason: $('#rq-reason').value.trim() };
+      if (!s || !e || e < s) { $('#rq-err').textContent = MSG.BAD_DATES; return; }
+      var btn = $('#rq-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#rq-err').textContent = '';
+      A.call({ a: 'to.request', req: r }).then(function (j) {
+        closeSheet(); toast(j.status === 'approved' ? 'Approved. It’s on the office calendar.' : 'Request sent. The office will review it.');
+        return refresh(false);
+      }, function (er) {
+        btn.disabled = false; btn.textContent = 'Send request';
+        $('#rq-err').textContent = er.code === 'NOTICE' ? (er.policy || 'This type') + ' needs ' + er.notice + ' day' + (er.notice === 1 ? '' : 's') + ' notice.' :
+          er.code === 'MAX_RUN' ? (er.policy || 'This type') + ' can be at most ' + dy(er.maxRun) + ' at a time.' :
+          er.code === 'OVERLAP' ? MSG.OVERLAP + ' (' + fRange(er.start, er.end) + ')' : msg(er);
+      });
+    });
+  }
+  function cancelReq(id) {
+    var r = ((S.to && S.to.requests) || []).filter(function (x) { return x.id === id; })[0]; if (!r) return;
+    openSheet('Cancel request?', '<div class="card"><div class="row-title">' + esc(r.polName) + '</div><div class="row-sub">' + esc(reqWhen(r)) + ' · ' + esc(reqAmount(r)) + '</div></div>' +
+      '<p class="muted" style="margin:0">The office will see it as cancelled. This can’t be undone; you can send a new request later.</p><p class="form-error" id="cx-err"></p>' +
+      '<button type="button" class="btn warn block" id="cx-go">Cancel request</button><button type="button" class="btn block" data-close-sheet>Keep it</button>');
+    $('#cx-go').addEventListener('click', function () {
+      var b = $('#cx-go'); b.disabled = true;
+      A.call({ a: 'to.cancel', id: id }).then(function () { closeSheet(); toast('Request cancelled.'); return refresh(false); }, function (e) { b.disabled = false; $('#cx-err').textContent = msg(e); });
+    });
+  }
+  function openSettings() {
+    var me = S.me || A.ls('me') || {};
+    var h = '<div class="card"><div class="kv"><span>Signed in as</span><b>' + esc(me.name || '') + '</b></div><div class="kv"><span>This phone</span><b>' + esc(me.label || 'Phone') + '</b></div>' +
+      '<div class="kv"><span>Locks after</span><b>' + (C.LOCK_AFTER_MIN || 10) + ' min away</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
+    if (me.admin) h += '<div class="card"><div class="card-head"><h2>Office admin</h2></div><div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn block" data-act="admin-add">Add a phone</button><button type="button" class="btn block" data-act="admin-phones">Paired phones</button><button type="button" class="btn block" data-act="admin-dd">District Day link</button></div></div>';
+    h += '<button type="button" class="btn block" data-act="lock-now">Lock now</button><button type="button" class="btn warn block" data-act="sign-out">Sign out of this phone</button>';
+    h += '<p class="readonly-note">Signing documents, acknowledging announcements and approving time off stay in Office Hub on a computer.</p>';
+    openSheet('Settings', h);
+  }
+  function adminAdd() {
+    openSheet('Add a phone', '<p class="empty">Loading staff…</p>');
+    A.call({ a: 'admin.staff' }).then(function (j) {
+      $('#sheet-body').innerHTML = '<div class="f"><label for="ad-emp">Who is this phone for?</label><select id="ad-emp">' + j.staff.map(function (s) { return '<option value="' + esc(s.emp) + '">' + esc(s.name) + (s.approver ? ' (approver)' : '') + '</option>'; }).join('') + '</select></div>' +
+        '<label style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" id="ad-admin"> Can add and remove phones</label>' +
+        '<button type="button" class="btn primary block" id="ad-go">Make a pairing code</button><div id="ad-out"></div>';
+      $('#ad-go').addEventListener('click', function () {
+        var b = $('#ad-go'); b.disabled = true;
+        A.call({ a: 'admin.code', emp: $('#ad-emp').value, admin: $('#ad-admin').checked }).then(function (r) {
+          b.disabled = false;
+          var link = location.origin + location.pathname + '#c=' + encodeURIComponent(r.code.replace('-', '')) + '&u=' + encodeURIComponent(A.url());
+          $('#ad-out').innerHTML = '<div class="card" style="text-align:center"><div class="muted">Code for ' + esc(r.name) + '</div><div class="code-big">' + esc(r.code) + '</div><div class="muted" style="font-size:13px">Works once, for ' + r.minutes + ' minutes.</div>' +
+            '<button type="button" class="btn block" id="ad-share" style="margin-top:10px">Share pairing link</button></div><p class="muted" style="font-size:13px;margin:0">Send the link to their phone (text or email). They open it in Safari, create a PIN, then add it to the Home Screen.</p>';
+          $('#ad-share').addEventListener('click', function () {
+            if (navigator.share) navigator.share({ title: 'Office Hub', text: 'Your Office Hub phone code: ' + r.code, url: link }).catch(function () {});
+            else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied.'); });
+          });
+        }, function (e) { b.disabled = false; toast(msg(e), true); });
+      });
+    }, function (e) { $('#sheet-body').innerHTML = '<p class="form-error">' + esc(msg(e)) + '</p>'; });
+  }
+  function adminPhones() {
+    openSheet('Paired phones', '<p class="empty">Loading…</p>');
+    A.call({ a: 'admin.staff' }).then(function (j) {
+      var on = j.devices.filter(function (d) { return !d.off; });
+      $('#sheet-body').innerHTML = on.length ? '<div class="card"><ul class="rows">' + on.map(function (d) {
+        return '<li><div class="row-main"><div class="row-title">' + esc(d.name) + (d.admin ? ' <span class="badge off">admin</span>' : '') + '</div><div class="row-sub">' + esc(d.label) + ' · ' + esc(d.last ? 'last used ' + stamp(d.last) : 'paired ' + stamp(d.created)) + (d.id === j.self ? ' · this phone' : '') + '</div></div>' +
+          '<div class="row-side">' + (d.id === j.self ? '' : '<button type="button" class="btn small warn" data-act="revoke" data-id="' + esc(d.id) + '">Remove</button>') + '</div></li>';
+      }).join('') + '</ul></div>' : '<p class="empty">No phones yet.</p>';
+    }, function (e) { $('#sheet-body').innerHTML = '<p class="form-error">' + esc(msg(e)) + '</p>'; });
+  }
+  function adminDd() {
+    openSheet('District Day link', '<p class="muted" style="margin:0">Paste the District Day planner’s Web App link (from the District Day script: Deploy → Manage deployments → Web app URL, ending in /exec). The office server checks it and links with its own read key; no Trello keys are used.</p>' +
+      '<div class="f"><label for="dd-url">District Day link</label><input id="dd-url" type="url" inputmode="url" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div><p class="form-error" id="dd-err"></p><button type="button" class="btn primary block" id="dd-go">Connect</button>');
+    $('#dd-go').addEventListener('click', function () {
+      var b = $('#dd-go'); b.disabled = true; $('#dd-err').textContent = '';
+      A.call({ a: 'admin.dd', url: $('#dd-url').value.trim() }).then(function () { closeSheet(); toast('District Day is connected.'); S.ddErr = null; return refresh(false); }, function (e) { b.disabled = false; $('#dd-err').textContent = msg(e); });
+    });
+  }
+  function signOut() {
+    openSheet('Sign out?', '<p class="muted" style="margin:0">This phone will need a new pairing code from the office to sign in again.</p><button type="button" class="btn warn block" id="so-go">Sign out</button><button type="button" class="btn block" data-close-sheet>Stay signed in</button>');
+    $('#so-go').addEventListener('click', function () {
+      var done = function () { stopDrive(); A.forget(); A.setSession(null); S.hub = S.feed = S.to = null; S.days = {}; closeSheet(); showPair('Signed out.'); };
+      A.call({ a: 'signout' }).then(done, done);
+    });
+  }
+
+  /* ---------- events ---------- */
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-close-sheet]')) { closeSheet(); return; }
+    var tb = e.target.closest('[data-tab]'); if (tb) { setTab(tb.dataset.tab); return; }
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var act = b.dataset.act, id = b.dataset.id;
+    if (act === 'settings') openSettings();
+    else if (act === 'open-day') { S.sel = id; setTab('day'); }
+    else if (act === 'day') { S.sel = id; renderDay(); if (!S.days[id]) A.call({ a: 'dd.day', id: id }).then(function (j) { S.days[id] = j.day; A.ls('cache.days', S.days); if (S.sel === id) renderDay(); }, function () {}); }
+    else if (act === 'past') { S.past = !S.past; renderDay(); }
+    else if (act === 'jump-tl') { var tl = $('#tl-card'); if (tl) tl.scrollIntoView({ behavior: 'smooth' }); }
+    else if (act === 'arrive') arrive(b.dataset.key, false);
+    else if (act === 'ann') { S.annOpen[id] = !S.annOpen[id]; renderHub(); }
+    else if (act === 'cat') { S.docCat = b.dataset.cat; renderHub(); }
+    else if (act === 'new-req') openRequest();
+    else if (act === 'decide') openDecide(id, b.dataset.kind);
+    else if (act === 'ann-new') openAnnounce();
+    else if (act === 'cancel-req') cancelReq(id);
+    else if (act === 'admin-add') adminAdd();
+    else if (act === 'admin-phones') adminPhones();
+    else if (act === 'admin-dd') adminDd();
+    else if (act === 'revoke') { b.disabled = true; A.call({ a: 'admin.revoke', id: id }).then(function () { toast('Phone removed.'); adminPhones(); }, function (er) { b.disabled = false; toast(msg(er), true); }); }
+    else if (act === 'lock-now') { closeSheet(); showLock(''); }
+    else if (act === 'sign-out') signOut();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { S.hiddenAt = Date.now(); return; }
+    if ($('#scr-main').hidden) return;
+    if (S.hiddenAt && Date.now() - S.hiddenAt > (C.LOCK_AFTER_MIN || 10) * 60000 && !S.drive) { closeSheet(); showLock(''); return; }
+    if (S.drive && !S.wake && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }, function () {});
+    refresh(false); flushArrivals();
+  });
+  window.addEventListener('online', function () { if (!$('#scr-main').hidden) { refresh(false); flushArrivals(); } });
+  setInterval(function () { if (!document.hidden && S.tab === 'day' && !$('#scr-main').hidden && $('#sheet-wrap').hidden) { var d = currentDay(); if (d && d.date === today()) { var hero = $('#page-day .hero'); if (hero) { var tmp = document.createElement('div'); tmp.innerHTML = heroHtml(d, dayModel(d)); hero.replaceWith(tmp.firstChild); } } } }, 30000);
+
+  /* ---------- boot ---------- */
+  function boot() {
+    buildPad($('[data-pad="pair"]'), pairDigit, function () { pairPin = pairPin.slice(0, -1); dots($('#pair-dots'), pairPin.length); });
+    buildPad($('[data-pad="lock"]'), lockDigit, function () { lockPin = lockPin.slice(0, -1); dots($('#lock-dots'), lockPin.length); });
+    $('#pair-next').addEventListener('click', pairNext);
+    $('#pair-form').addEventListener('submit', function (e) { e.preventDefault(); pairNext(); });
+    $('#pair-back').addEventListener('click', function () { $('#pair-step-code').hidden = false; $('#pair-step-pin').hidden = true; pairReset(); });
+    $('#pair-code').addEventListener('input', function () { var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); this.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; });
+    $('#lock-forgot').addEventListener('click', function () {
+      openSheet('Forgot PIN?', '<p class="muted" style="margin:0">Ask the office for a new pairing code, then sign out here and pair again with a new PIN.</p><button type="button" class="btn warn block" id="fg-go">Sign out of this phone</button><button type="button" class="btn block" data-close-sheet>Back</button>');
+      $('#fg-go').addEventListener('click', function () { A.forget(); closeSheet(); showPair(''); });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (!/^\d$/.test(e.key) && e.key !== 'Backspace') return;
+      if (document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
+      var pad = !$('#scr-lock').hidden ? 'lock' : (!$('#pair-step-pin').hidden && !$('#scr-pair').hidden) ? 'pair' : null; if (!pad) return;
+      var k = $('[data-pad="' + pad + '"] [data-k="' + (e.key === 'Backspace' ? 'del' : e.key) + '"]'); if (k) k.click();
+    });
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () {});
+    window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet };
+    var hasHash = /[#&]c=/.test(location.hash);
+    initPair();
+    if (A.ls('token') && !hasHash) {
+      if (A.getSession()) { S.me = A.ls('me'); enterMain(true); }
+      else showLock('');
+    } else showPair('');
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
