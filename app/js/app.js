@@ -9,7 +9,8 @@
     pr: { label: 'Park and ride (Madison)', addr: 'American Center park and ride, US 151 / American Pkwy, Madison, WI', lat: 43.1478, lon: -89.2863 }
   };
   var S = { me: null, tab: 'hub', hub: null, feed: null, days: {}, to: null, sel: null, past: false, docCat: 'All', offline: false,
-    drive: false, wake: null, watch: null, pos: null, loadedOnce: false, hiddenAt: 0, refreshT: null, annOpen: {} };
+    drive: false, wake: null, watch: null, pos: null, loadedOnce: false, hiddenAt: 0, refreshT: null, annOpen: {},
+    st: null, stDd: null, fast: false, busy: null, lastTry: 0, netFails: 0, feedAt: 0, offPin: null, offPinAt: 0 };   // v6
 
   /* ---------- tiny helpers ---------- */
   function $(s, r) { return (r || document).querySelector(s); }
@@ -41,7 +42,7 @@
   function hav(a, b) { var R = 6371000, r = Math.PI / 180, dLa = (b[0] - a[0]) * r, dLo = (b[1] - a[1]) * r; var x = Math.sin(dLa / 2) * Math.sin(dLa / 2) + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLo / 2) * Math.sin(dLo / 2); return 2 * R * Math.asin(Math.sqrt(x)); }
   function standalone() { return window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches); }
   var toastT;
-  function toast(msg, warn) { var t = $('#toast'); t.textContent = msg; t.className = 'toast' + (warn ? ' warn' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3600); }
+  function toast(msg, warn) { var t = $('#toast'); delete t.dataset.retry; t.style.cursor = ''; t.removeAttribute('role'); t.textContent = msg; t.className = 'toast' + (warn ? ' warn' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; if (OUT.failed.length) failNote(null); }, 3600); }   // v6: an unsaved change's note comes back after
   function loader(on, text) { var l = $('#app-loader'); if (text) $('#loader-text').textContent = text; if (on) { l.hidden = false; l.classList.remove('is-done'); } else { l.classList.add('is-done'); setTimeout(function () { if (l.classList.contains('is-done')) l.hidden = true; }, 380); } }
   function show(id) { ['scr-pair', 'scr-lock', 'scr-main'].forEach(function (x) { $('#' + x).hidden = x !== id; }); }
   function firstName(n) { return String(n || '').replace(/^(Rep\.|Sen\.)\s+/i, '').split(/\s+/)[0] || ''; }
@@ -189,7 +190,7 @@
       if (e.code === 'OFFLINE' || e.code === 'TIMEOUT' || e.code === 'NO_ADDON') {
         return A.checkPinOffline(pin).then(function (ok) {
           lockBusy = false;
-          if (ok) { S.offline = true; S.me = A.ls('me'); enterMain(false); return; }
+          if (ok) { S.offline = true; S.offPin = pin; S.offPinAt = Date.now(); S.me = A.ls('me'); enterMain(false); return; }   // v6: PIN kept in memory only (never saved) to reconnect by itself
           lockPin = ''; dots($('#lock-dots'), 0); shake($('#lock-dots')); $('#lock-err').textContent = e.code === 'NO_ADDON' ? MSG.NO_ADDON : 'No connection, and that PIN didn’t match this phone.';
         });
       }
@@ -232,7 +233,11 @@
     if (lockErr) { if (lockErr.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); } else showLock('Please unlock again.'); return; }
     var net = bad.filter(function (e) { return e.code === 'OFFLINE' || e.code === 'TIMEOUT'; });
     var off = net.length && net.length === bad.length;
-    S.offline = !!off; $('#offline-bar').hidden = !S.offline;
+    if (off) {                                                   // v6: the banner shows only after a retry also failed; keep trying by itself
+      S.netFails++;
+      if (S.netFails >= 2 || S.offline) { S.offline = true; offlineBar(); }
+      reconnectSoon();
+    } else { S.offline = false; offlineBar(); }
     if (full && bad.length && !off) { var e0 = bad.filter(function (e) { return e.code !== 'DD_NOT_CONNECTED'; })[0]; if (e0) toast(msg(e0), true); }
     renderAll();
   }
@@ -251,27 +256,39 @@
     S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
     S.tab = A.ls('tab') || 'hub';
     show('scr-main'); setTab(S.tab, true);
-    $('#offline-bar').hidden = !S.offline;
+    offlineBar();
     renderAll();
-    if (S.offline) { loader(false); return; }
+    clearInterval(S.refreshT);
+    S.refreshT = setInterval(pollTick, 5000);                    // v6: always running, even when the app opened offline
+    if (S.offline) { loader(false); reconnectSoon(1000); outboxCheck(); return; }
     var wait = !hasCache() && (withLoader || !S.loadedOnce);
     if (wait) loader(true, 'Loading Office Hub…');
     else loader(false);
+    S.st = null;
     refresh(true).then(function () { S.loadedOnce = true; loader(false); });
-    clearInterval(S.refreshT);
-    S.refreshT = setInterval(function () { if (!document.hidden && A.getSession() && !editing()) refresh(false); }, C.REFRESH_MS || 45000);
     flushArrivals();
-    applyGo(); setTimeout(pushSync, 4000);
+    applyGo(); setTimeout(pushSync, 4000); outboxCheck();
   }
   /* v4: background refresh never runs while someone is in the middle of something (a sheet or document is open, or a field is being typed in). */
   function editing() {
     if (!$('#sheet-wrap').hidden || !$('#doc-wrap').hidden) return true;
     var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
   }
+  function needDd() { return S.tab === 'day' || !S.feed || Date.now() - (S.feedAt || 0) > 600000; }
   function refresh(full) {
-    if (!A.getSession()) return Promise.resolve();
-    return A.call({ a: 'sync' }).then(function (j) {
-      S.offline = false; $('#offline-bar').hidden = true; S.lastRefresh = Date.now();
+    if (S.busy) return S.busy;
+    if (!A.getSession()) return silentUnlock().then(function (ok) { if (ok) return refresh(full); });
+    S.lastTry = Date.now();
+    var req = { a: 'sync', dd: needDd() ? 1 : 0 };
+    if (S.st && S.stDd === req.dd && !OUT.n) req.since = S.st;   // v6: "anything new since?" (tiny answer when nothing changed)
+    S.busy = A.call(req).then(function (j) {
+      S.busy = null;
+      S.offline = false; S.lastRefresh = Date.now(); reconnectDone(); offlineBar();
+      S.fast = !!j.st;
+      if (j.same) return;
+      if (OUT.n) { S.st = null; return; }                      // a change of mine is still saving: keep what's on screen
+      S.st = j.st || null; S.stDd = req.dd;
+      if (j.feed) S.feedAt = Date.now();
       var prevAnn = S.hub && S.hub.announcements ? S.hub.announcements.map(function (a) { return a.id; }) : null;
       applySync(j);
       if (prevAnn && S.hub && S.hub.announcements) {                       // v4: a new announcement shows up without reopening the app
@@ -281,9 +298,102 @@
       renderAll();
       setTimeout(maybeWelcome, 700);
     }, function (e) {
+      S.busy = null;
       if (e && (e.code === 'BAD_REQUEST' || e.code === 'ERROR')) return refreshLegacy(full);
       finishRefresh([e], full);
     });
+    return S.busy;
+  }
+  /* ---------- v6: stay connected by itself ---------- */
+  var RC = { t: null, wt: null, i: 0, steps: [1000, 2000, 4000, 8000, 15000] };
+  function offlineBar() {
+    var bar = $('#offline-bar'); if (!bar) return;
+    bar.hidden = !S.offline;
+    bar.textContent = S.offline && S.needTap ? 'Offline · tap to reconnect' : 'Offline · showing the last saved copy';
+  }
+  function reconnectSoon(delay) {                                // 1, 2, 4, 8, 15 seconds, then every 30 seconds while the app is on screen
+    clearTimeout(RC.t); RC.t = null;
+    if (document.hidden || $('#scr-main').hidden || S.needTap) return;
+    var d = delay != null ? delay : (RC.i < RC.steps.length ? RC.steps[RC.i] : 30000);
+    RC.t = setTimeout(function () { RC.t = null; RC.i++; refresh(false); }, d);
+  }
+  function reconnectDone() { clearTimeout(RC.t); RC.t = null; RC.i = 0; S.netFails = 0; S.needTap = false; }
+  function wake() {                                              // back on screen: check right away (after the radio wakes up)
+    if (document.hidden || $('#scr-main').hidden) return;
+    clearTimeout(RC.wt);
+    RC.wt = setTimeout(function () { RC.i = 0; if (S.offline || !editing()) refresh(false); flushArrivals(); }, 600);
+  }
+  function pollTick() {
+    if (document.hidden || $('#scr-main').hidden || S.busy || RC.t || S.needTap) return;
+    if (!S.offline && editing()) return;
+    var gap = S.offline ? 30000 : (S.fast ? (C.POLL_MS || 15000) : (C.REFRESH_MS || 45000));
+    if (Date.now() - (S.lastTry || 0) >= gap) refresh(false);
+  }
+  // Opened without a connection (saved copy): finish signing in by itself once the connection is back.
+  function silentUnlock() {
+    if (A.getSession()) return Promise.resolve(true);
+    if (S.offPin && Date.now() - S.offPinAt < 12 * 3600000) {
+      return A.unlock(S.offPin).then(function (j) { S.offPin = null; S.me = j.me; return true; }, function (e) {
+        if (e && (e.code === 'OFFLINE' || e.code === 'TIMEOUT' || e.code === 'NO_ADDON')) { S.netFails++; S.offline = true; offlineBar(); reconnectSoon(); return false; }
+        S.offPin = null;
+        if (e && e.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); return false; }
+        showLock('Please unlock again.'); return false;
+      });
+    }
+    S.offPin = null;
+    if (S.offline && (A.ls('faceid') || {}).on) { S.needTap = true; offlineBar(); }   // Face ID needs a tap to run again
+    else if (S.offline) showLock('');
+    return Promise.resolve(false);
+  }
+  function tapReconnect() {
+    if (!S.needTap) return;
+    faceIdUnlock().then(function (j) {
+      if (j.offline) return;
+      S.needTap = false; S.me = j.me; S.offline = false; offlineBar(); refresh(false);
+    }, function (e) { if (e && e.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); } });
+  }
+
+  /* ---------- v6: changes show right away and save in the background ---------- */
+  var OUT = { n: 0, failed: [] };
+  function outboxSet(fn) { var q = A.ls('outbox') || []; q = fn(q) || q; A.ls('outbox', q.length ? q : null); }
+  function saveLater(req, label, done) {
+    var item = { k: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), req: JSON.parse(JSON.stringify(req)), label: label, at: Date.now() };
+    delete item.req.s;
+    OUT.n++; outboxSet(function (q) { q.push(item); return q; });
+    return A.call(JSON.parse(JSON.stringify(item.req))).then(function (j) {
+      OUT.n--; outboxSet(function (q) { return q.filter(function (x) { return x.k !== item.k; }); });
+      if (done) done(j);
+      S.st = null; refresh(false);
+    }, function (e) {
+      OUT.n--;
+      var fine = e && ((e.code === 'NOT_PENDING' && item.retried) || (e.code === 'NOT_FOUND' && item.req.a === 'ann.delete'));
+      if (fine || (e && (e.code === 'LOCKED' || e.code === 'REVOKED'))) outboxSet(function (q) { return q.filter(function (x) { return x.k !== item.k; }); });
+      if (fine) { S.st = null; refresh(false); return; }
+      if (e && (e.code === 'LOCKED' || e.code === 'REVOKED')) { finishRefresh([e]); return; }
+      OUT.failed.push(item); failNote(e);
+      S.st = null; refresh(false);                              // the screen goes back to what is really saved; the note stays until retried
+    });
+  }
+  function failNote(e) {
+    var n = OUT.failed.length; if (!n) return;
+    var t = $('#toast'), why = e && e.code && e.code !== 'OFFLINE' && e.code !== 'TIMEOUT' ? ' (' + msg(e) + ')' : '';
+    t.textContent = 'Didn’t save' + (n > 1 ? ' ' + n + ' changes' : ': ' + OUT.failed[n - 1].label) + why + '. Tap to retry.';
+    t.className = 'toast warn'; t.hidden = false; t.style.cursor = 'pointer'; t.setAttribute('role', 'button');
+    clearTimeout(toastT); t.dataset.retry = '1';
+  }
+  function retryFailed() {
+    var t = $('#toast'); t.hidden = true; delete t.dataset.retry; t.style.cursor = ''; t.removeAttribute('role');
+    var list = OUT.failed.splice(0, OUT.failed.length);
+    outboxSet(function (q) { var ks = list.map(function (x) { return x.k; }); return q.filter(function (x) { return ks.indexOf(x.k) < 0; }); });
+    list.forEach(function (it) { var r = JSON.parse(JSON.stringify(it.req)); saveLater(r, it.label, null); });
+    if (list.length) toast('Saving…');
+  }
+  function outboxCheck() {                                       // the app was closed while something was still saving
+    if (OUT.n) return;
+    var q = A.ls('outbox') || []; if (!q.length) return;
+    var known = OUT.failed.map(function (x) { return x.k; });
+    q.forEach(function (it) { if (known.indexOf(it.k) < 0) { it.retried = true; OUT.failed.push(it); } });
+    failNote(null);
   }
   function upcoming() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date >= t; }); }
   function pastDays() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date < t; }).reverse(); }
@@ -305,6 +415,7 @@
     if (!quiet) window.scrollTo(0, 0);
     if (t === 'day') {
       renderDay();
+      if (!quiet && S.stDd === 0 && A.getSession() && !S.offline) setTimeout(function () { refresh(false); }, 30);   // v6: District Day is fetched only when needed
       var id = pickDefault();
       if (id && !S.days[id] && A.getSession() && !S.offline) {
         A.call({ a: 'dd.day', id: id }).then(function (j) {
@@ -689,17 +800,15 @@
       '<p class="muted" style="margin:0;font-size:13px">Office Hub’s usual Time Off emails and calendar updates apply, the same as deciding on Trello.</p><p class="form-error" id="dc-err" role="alert"></p>' +
       '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="dc-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
     $('#dc-go').addEventListener('click', function () {
-      var b = $('#dc-go'); b.disabled = true; b.textContent = ok ? 'Approving…' : 'Rejecting…'; $('#dc-err').textContent = '';
-      A.call({ a: 'to.decide', id: id, kind: kind, note: $('#dc-note').value.trim() }).then(function (j) {
-        closeSheet();
-        var m = j.mail || {}, t = (ok ? 'Approved.' : 'Rejected.');
-        if (m.error) t += ' Saved, but the email could not be sent (' + m.error + ').';
-        else if (m.missing && m.missing.length) t += ' No email on file for ' + m.missing.join(', ') + '.';
-        else if (m.sent) t += ' ' + (firstName(p.name) || 'They') + ' will get an email.';
-        toast(t, !!m.error); return refresh(false);
-      }, function (e) {
-        b.disabled = false; b.textContent = ok ? 'Approve' : 'Reject'; $('#dc-err').textContent = msg(e);
-        if (e.code === 'NOT_PENDING' || e.code === 'FORBIDDEN') refresh(false);
+      var note = $('#dc-note').value.trim();                    // v6: shows right away, saves in the background
+      closeSheet();
+      if (S.to && S.to.pending) S.to.pending = S.to.pending.filter(function (x) { return x.id !== id; });
+      A.ls('cache.to', S.to); renderAll(); appBadge(localBadge());
+      toast(ok ? 'Approved.' : 'Rejected.');
+      saveLater({ a: 'to.decide', id: id, kind: kind, note: note }, (ok ? 'approval for ' : 'rejection for ') + (firstName(p.name) || 'the request'), function (j) {
+        var m = (j && j.mail) || {};
+        if (m.error) toast((ok ? 'Approved' : 'Rejected') + ', but the email could not be sent (' + m.error + ').', true);
+        else if (m.missing && m.missing.length) toast('No email on file for ' + m.missing.join(', ') + '.');
       });
     });
   }
@@ -772,20 +881,14 @@
       annFill(v); annWire(editId);
     });
     $('#an-go').addEventListener('click', function () {
-      var b = $('#an-go'); b.disabled = true; b.textContent = 'Saving…'; $('#an-err2').textContent = '';
       var req = { a: isEdit ? 'ann.edit' : 'ann.post', title: v.title, message: v.message, url: v.url, cid: annCid };
       if (isEdit) req.id = editId; else { req.date = v.date; req.time = v.time; }
       if (v5) { req.email = v.email; req.push = v.push; req.ack = v.ack; req.pin = v.pin; req.notify = v.email; } else req.notify = v.notify;
-      A.call(req).then(function (j) {
-        closeSheet();
-        var t = isEdit ? 'Changes saved.' : j.scheduled ? 'Announcement scheduled.' : 'Announcement posted.';
-        if (j.mailError) t += ' The email step reported a problem (' + j.mailError + '); check Office Hub.';
-        else if (j.emailed) t += ' The office was emailed.';
-        toast(t, !!j.mailError); return refresh(false);
-      }, function (e) {
-        b.disabled = false; b.textContent = isEdit ? 'Save changes' : when ? 'Schedule' : 'Post now';
-        $('#an-err2').textContent = e.code === 'NOT_LIVE' ? 'Scheduled announcements can be changed in Office Hub on a computer.' : msg(e);
-        if (e.code === 'FORBIDDEN' || e.code === 'NOT_FOUND') refresh(false);
+      closeSheet();                                            // v6: shows right away, saves in the background
+      annLocal(req, isEdit, !!when);
+      toast(isEdit ? 'Changes saved.' : when ? 'Announcement scheduled.' : 'Announcement posted.');
+      saveLater(req, isEdit ? 'your changes to “' + v.title + '”' : (when ? 'scheduled' : 'new') + ' announcement “' + v.title + '”', function (j) {
+        if (j && j.mailError) toast('Saved, but the email step reported a problem (' + j.mailError + '); check Office Hub.', true);
       });
     });
   }
@@ -794,8 +897,10 @@
     openSheet('Delete announcement?', '<div class="card"><div class="row-title">' + esc(a.title) + '</div></div><p class="summary warn">This removes it from Office Hub for everyone, the same as Delete in Office Hub on a computer. No email or notification is sent.</p>' +
       '<p class="form-error" id="ad-err" role="alert"></p><button type="button" class="btn warn block" id="ad-go">Delete</button><button type="button" class="btn block" data-close-sheet>Keep it</button>');
     $('#ad-go').addEventListener('click', function () {
-      var b = $('#ad-go'); b.disabled = true; b.textContent = 'Deleting…';
-      A.call({ a: 'ann.delete', id: id }).then(function () { closeSheet(); toast('Announcement deleted.'); return refresh(false); }, function (e) { b.disabled = false; b.textContent = 'Delete'; $('#ad-err').textContent = msg(e); });
+      closeSheet();                                            // v6: shows right away, saves in the background
+      if (S.hub && S.hub.announcements) S.hub.announcements = S.hub.announcements.filter(function (x) { return x.id !== id; });
+      A.ls('cache.hub', S.hub); renderAll(); appBadge(localBadge()); toast('Announcement deleted.');
+      saveLater({ a: 'ann.delete', id: id }, 'deleting “' + a.title + '”', null);
     });
   }
 
@@ -825,12 +930,25 @@
       A.ls('cache.hub', S.hub); appBadge(localBadge());
     }, function () { ids.forEach(function (id) { delete readSent[id]; }); });
   }
-  function ackAnn(id, btn) {
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-    A.call({ a: 'ann.ack', id: id }).then(function (j) {
-      var a = findAnn(id); if (a) { a.acked = true; a.reack = false; a.read = true; a.ackedAt = j.at || new Date().toISOString(); }
-      A.ls('cache.hub', S.hub); renderHub(); appBadge(localBadge()); toast('Thanks. Your confirmation was saved.');
-    }, function (e) { if (btn) { btn.disabled = false; btn.textContent = 'I’ve read this'; } toast(msg(e), true); });
+  function ackAnn(id, btn) {                                    // v6: shows right away, saves in the background
+    var a = findAnn(id); if (!a) return;
+    a.acked = true; a.reack = false; a.read = true; a.ackedAt = new Date().toISOString();
+    A.ls('cache.hub', S.hub); renderHub(); appBadge(localBadge()); toast('Thanks. Your confirmation was saved.');
+    saveLater({ a: 'ann.ack', id: id }, '“I’ve read this” for “' + a.title + '”', null);
+  }
+  function annLocal(req, isEdit, scheduled) {                   // v6: the announcement list as it will be once saved
+    var h = S.hub; if (!h || scheduled) return;
+    var list = h.announcements = h.announcements || [], a;
+    if (isEdit) { a = findAnn(req.id); if (!a) return; a.title = req.title; a.message = req.message; a.url = req.url; if (req.ack != null) a.ackReq = !!req.ack; }
+    else {
+      var me = S.me || A.ls('me') || {};
+      a = { id: req.cid, title: req.title, message: req.message, url: req.url, date: today(), created: new Date().toISOString(), author: me.name || '', read: true, v: 1, ackReq: !!req.ack, acked: false, canEdit: true };
+      list.unshift(a);
+    }
+    if (req.pin === true) { list.forEach(function (x) { x.pinned = x === a; }); h.pin = a.id; }
+    else if (req.pin === false && a.pinned) { a.pinned = false; h.pin = ''; }
+    list.sort(function (x, y) { return (y.pinned ? 1 : 0) - (x.pinned ? 1 : 0); });
+    A.ls('cache.hub', h); renderAll(); appBadge(localBadge());
   }
   function annRowHtml(a, i) {
     var long = (a.message || '').length > 160, open = S.annOpen[a.id];
@@ -1210,7 +1328,7 @@
       });
     }).then(function (sub) {
       return A.call({ a: 'push.subscribe', sub: sub.toJSON() }).then(function () {
-        A.ls('push', { on: true, at: Date.now() }); if (PUSH.info) PUSH.info.on = true;
+        A.ls('push', { on: true, at: Date.now() }); if (PUSH.info) { PUSH.info.on = true; PUSH.info.lost = false; } PUSH.fix = false;
       });
     });
   }
@@ -1222,7 +1340,7 @@
   }
   function pushLoad() {
     if (!pushSupport().ok || !A.getSession()) { pushRender(); return; }
-    A.call({ a: 'push.info' }).then(function (j) { PUSH.info = j; pushRender(); }, function (e) {
+    A.call({ a: 'push.info', check: 1 }).then(function (j) { PUSH.info = j; pushRender(); }, function (e) {
       PUSH.info = (e && (e.code === 'BAD_REQUEST' || e.code === 'NO_ADDON')) ? { enabled: false, old: true } : { enabled: true, offline: true, on: !!(A.ls('push') || {}).on, url: '' };
       pushRender();
     });
@@ -1238,7 +1356,12 @@
     }
     if (!i) { box.innerHTML = '<p class="push-note">Checking…</p>'; return; }
     if (!i.enabled) { box.innerHTML = '<p class="push-note">Notifications aren’t set up for the office yet.' + (me.admin ? ' The v4 setup guide has the steps.' : '') + '</p>'; return; }
-    var perm = Notification.permission, on = !!i.on && perm === 'granted';
+    var perm = Notification.permission, on = !!i.on && !i.lost && perm === 'granted';
+    if (perm !== 'denied' && (i.lost || PUSH.fix || (perm === 'default' && (A.ls('push') || {}).on))) {   // v6: this phone dropped off; one tap fixes it
+      box.innerHTML = '<p class="push-note">Notifications need to be turned back on for this phone.</p><button type="button" class="btn primary block" data-act="push-on"' + (PUSH.busy ? ' disabled' : '') + '>Turn notifications back on</button>' +
+        (PUSH.note ? '<p class="push-note push-msg" role="status">' + esc(PUSH.note) + '</p>' : '');
+      return;
+    }
     if (perm === 'denied') { box.innerHTML = '<p class="push-note">Notifications are blocked for Office Hub. Open the iPhone <b>Settings</b> app, tap <b>Notifications</b>, then <b>Office Hub</b>, and turn on <b>Allow Notifications</b>.</p>'; return; }
     if (on) {
       h = '<div class="push-state"><span class="push-dot" aria-hidden="true"></span><b>Notifications are on</b></div><p class="push-note">This phone will buzz for new announcements, your time off decisions' + (me.admin ? ' and requests waiting for you' : '') + '.</p>' +
@@ -1307,11 +1430,15 @@
     A.call({ a: 'push.test' }).then(function () { PUSH.note = 'Test sent. It should arrive in a few seconds.'; }, function (e) { PUSH.note = msg(e); }).then(function () { PUSH.busy = false; pushRender(); });
   }
   // Phones sometimes change their notification address; quietly re-register every few days.
-  function pushSync() {
+  function pushSync() {                                         // v6: every time the app opens, silently, no prompts
     var st = A.ls('push');
-    if (!st || !st.on || !pushSupport().ok || Notification.permission !== 'granted' || !A.getSession() || S.offline) return;
-    if (st.at && Date.now() - st.at < 3 * 864e5) return;
-    A.call({ a: 'push.info' }).then(function (j) { PUSH.info = j; if (j && j.enabled) return pushSubscribe(); }).then(null, function () {});
+    if (!st || !st.on || !pushSupport().ok || !A.getSession() || S.offline) return;
+    if (Notification.permission !== 'granted') { PUSH.fix = Notification.permission === 'default'; return; }
+    A.call({ a: 'push.info', check: 1 }).then(function (j) {
+      PUSH.info = j; if (!j || !j.enabled) return;
+      if (j.lost || !j.on || !st.at || Date.now() - st.at > 3 * 864e5) return pushSubscribe().then(function () { PUSH.fix = false; if (PUSH.info) PUSH.info.lost = false; }, function () { PUSH.fix = true; });
+      PUSH.fix = false;
+    }).then(null, function () {});
   }
   // Tapping a notification opens the right tab (after the PIN, if the app was locked).
   function applyGo() {
@@ -1441,10 +1568,13 @@
     if ($('#scr-main').hidden) return;
     markRead();
     if (S.drive && !S.wake && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }, function () {});
-    if (!editing() && Date.now() - (S.lastRefresh || 0) > 15000) refresh(false);
-    flushArrivals();
+    wake();                                                      // v6: check right away (and reconnect by itself)
   });
-  window.addEventListener('online', function () { if (!$('#scr-main').hidden) { refresh(false); flushArrivals(); } });
+  window.addEventListener('pageshow', wake);
+  window.addEventListener('focus', wake);
+  window.addEventListener('online', wake);
+  $('#offline-bar').addEventListener('click', tapReconnect);
+  $('#toast').addEventListener('click', function () { if (this.dataset.retry) retryFailed(); });
   setInterval(function () { if (!document.hidden && S.tab === 'day' && !$('#scr-main').hidden && $('#sheet-wrap').hidden) { var d = currentDay(); if (d && d.date === today()) { var hero = $('#page-day .hero'); if (hero) { var tmp = document.createElement('div'); tmp.innerHTML = heroHtml(d, dayModel(d)); hero.replaceWith(tmp.firstChild); } } } }, 30000);
 
   /* ---------- boot ---------- */
