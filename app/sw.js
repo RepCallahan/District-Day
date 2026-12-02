@@ -1,11 +1,11 @@
 /* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v3b';
+var CACHE = 'office-hub-phone-v4';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=3.1', 'js/config.js?v=3.1', 'js/api.js?v=3.1', 'js/app.js?v=3.1',
-  'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=4.0', 'js/config.js?v=4.0', 'js/api.js?v=4.0', 'js/app.js?v=4.0',
+  'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
 /* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
 self.addEventListener('install', function (e) {
@@ -43,5 +43,30 @@ self.addEventListener('fetch', function (e) {
       var net = fetch(req).then(function (res) { if (res && res.ok) c.put(req, res.clone()); return res; });
       return hit ? (net.catch(function () {}), hit) : net;
     });
+  }));
+});
+
+/* ---------- push notifications (v4) ---------- */
+self.addEventListener('push', function (e) {
+  var d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (x) { try { d = { body: e.data.text() }; } catch (y) { d = {}; } }
+  var title = String(d.title || 'Office Hub').slice(0, 100);
+  var opts = { body: String(d.body || '').slice(0, 240), icon: 'img/icon-192.png', data: { url: String(d.url || '') } };
+  if (d.tag) opts.tag = String(d.tag).slice(0, 60);
+  if (d.level === 'urgent') {
+    // Best effort. iPhone web notifications cannot change the sound or vibrate; where supported (Android, desktop) these apply.
+    title = 'URGENT: ' + title; opts.icon = 'img/icon-urgent-192.png'; opts.requireInteraction = true;
+    opts.vibrate = [500, 150, 500, 150, 500, 150, 500]; opts.renotify = true; if (!opts.tag) opts.tag = 'urgent';
+  } else if (d.level === 'silent') { opts.silent = true; opts.vibrate = []; }
+  e.waitUntil(self.registration.showNotification(title.slice(0, 120), opts));   // iOS needs a visible notification every time
+});
+self.addEventListener('notificationclick', function (e) {
+  e.notification.close();
+  var m = /^#go=(hub|off|day)$/.exec((e.notification.data && e.notification.data.url) || ''), go = m ? m[1] : 'hub';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].url.indexOf(self.registration.scope) === 0 && 'focus' in list[i]) { list[i].postMessage({ type: 'ohp-go', go: go }); return list[i].focus(); }
+    }
+    return self.clients.openWindow(self.registration.scope + '#go=' + go);
   }));
 });

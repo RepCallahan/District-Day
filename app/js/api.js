@@ -83,7 +83,7 @@
   }
 
   function forget() {
-    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq'].forEach(function (k) { ls(k, null); });
+    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq', 'push', 'push.key'].forEach(function (k) { ls(k, null); });
     setSession(null);
   }
 

@@ -113,7 +113,7 @@
     NOT_PENDING: 'That request was already decided. Pull to refresh to see it.', SELF_APPROVE: 'Another admin needs to approve your own request.',
     NEED_TITLE: 'Please enter a title.', NEED_MESSAGE: 'Please enter a message.', TOO_LONG: 'That’s too long for the Office Hub form.', NEED_BOTH: 'Enter both a date and a time, or leave both blank to post now.',
     BAD_WHEN: 'That date or time is not valid.', PAST_WHEN: 'That time has already passed. Leave the date and time blank to post now, or pick a later time.',
-    NO_STORAGE: 'Office Hub storage isn’t connected on the server yet.', TOO_BIG: 'Office Hub storage is full. Clean up old announcements on the computer first.'
+    NO_STORAGE: 'Office Hub storage isn’t connected on the server yet.', PUSH_NOT_SET_UP: 'Notifications aren’t set up for the office yet.', PUSH_FAILED: 'Couldn’t reach the notification service. Try again in a moment.', LOCKED_BY_ADMIN: 'Your office admin set these for everyone.', PUSH_NONE: 'This phone isn’t registered for notifications yet. Turn them on first.', TOO_BIG: 'Office Hub storage is full. Clean up old announcements on the computer first.'
   };
   function msg(e) { var c = (e && e.code) || 'ERROR'; if (c === 'BAD_LINK' && e.message && e.message !== 'BAD_LINK') return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
 
@@ -255,14 +255,25 @@
     else loader(false);
     refresh(true).then(function () { S.loadedOnce = true; loader(false); });
     clearInterval(S.refreshT);
-    S.refreshT = setInterval(function () { if (!document.hidden && A.getSession()) refresh(false); }, C.REFRESH_MS || 60000);
+    S.refreshT = setInterval(function () { if (!document.hidden && A.getSession() && !editing()) refresh(false); }, C.REFRESH_MS || 45000);
     flushArrivals();
+    applyGo(); setTimeout(pushSync, 4000);
+  }
+  /* v4: background refresh never runs while someone is in the middle of something (a sheet or document is open, or a field is being typed in). */
+  function editing() {
+    if (!$('#sheet-wrap').hidden || !$('#doc-wrap').hidden) return true;
+    var a = document.activeElement; return !!(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
   }
   function refresh(full) {
     if (!A.getSession()) return Promise.resolve();
     return A.call({ a: 'sync' }).then(function (j) {
-      S.offline = false; $('#offline-bar').hidden = true;
+      S.offline = false; $('#offline-bar').hidden = true; S.lastRefresh = Date.now();
+      var prevAnn = S.hub && S.hub.announcements ? S.hub.announcements.map(function (a) { return a.id; }) : null;
       applySync(j);
+      if (prevAnn && S.hub && S.hub.announcements) {                       // v4: a new announcement shows up without reopening the app
+        var fresh = S.hub.announcements.filter(function (a) { return prevAnn.indexOf(a.id) < 0; })[0];
+        if (fresh) toast('New announcement: ' + fresh.title);
+      }
       renderAll();
     }, function (e) {
       if (e && (e.code === 'BAD_REQUEST' || e.code === 'ERROR')) return refreshLegacy(full);
@@ -865,10 +876,145 @@
       A.call({ a: 'to.cancel', id: id }).then(function () { closeSheet(); toast('Request cancelled.'); return refresh(false); }, function (e) { b.disabled = false; $('#cx-err').textContent = msg(e); });
     });
   }
+
+  /* ---------- push notifications (v4) ---------- */
+  var PUSH = { info: null, busy: false, note: '' };
+  function pushSupport() {
+    var standalone = !!(window.navigator.standalone || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches));
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) return { ok: true };
+    return { ok: false, why: ios && !standalone ? 'home' : 'old' };
+  }
+  function pushKeyBytes(b64) { var s = String(b64).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+  function pushGetKey() {
+    var c = A.ls('push.key'), base = PUSH.info && PUSH.info.url;
+    if (c && c.url === base && c.key) return Promise.resolve(c.key);
+    return fetch(base + '/key', { cache: 'no-store', credentials: 'omit' }).then(function (r) { return r.json(); }).then(function (j) {
+      if (!j || !j.ok || !j.key) throw A.err('PUSH_FAILED');
+      A.ls('push.key', { url: base, key: j.key }); return j.key;
+    });
+  }
+  function pushSubscribe() {
+    return navigator.serviceWorker.ready.then(function (reg) {
+      return pushGetKey().then(function (key) {
+        var make = function () { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(key) }); };
+        return reg.pushManager.getSubscription().then(function (ex) { return ex || make(); }).then(null, function () {
+          return reg.pushManager.getSubscription().then(function (ex) { return ex ? ex.unsubscribe() : true; }).then(make);
+        });
+      });
+    }).then(function (sub) {
+      return A.call({ a: 'push.subscribe', sub: sub.toJSON() }).then(function () {
+        A.ls('push', { on: true, at: Date.now() }); if (PUSH.info) PUSH.info.on = true;
+      });
+    });
+  }
+  function pushLocalOff() {
+    A.ls('push', null);
+    if (!('serviceWorker' in navigator)) return Promise.resolve();
+    return navigator.serviceWorker.getRegistration().then(function (reg) { return reg && reg.pushManager ? reg.pushManager.getSubscription() : null; })
+      .then(function (sub) { return sub ? sub.unsubscribe() : null; }).then(function () {}, function () {});
+  }
+  function pushLoad() {
+    if (!pushSupport().ok || !A.getSession()) { pushRender(); return; }
+    A.call({ a: 'push.info' }).then(function (j) { PUSH.info = j; pushRender(); }, function (e) {
+      PUSH.info = (e && (e.code === 'BAD_REQUEST' || e.code === 'NO_ADDON')) ? { enabled: false, old: true } : { enabled: true, offline: true, on: !!(A.ls('push') || {}).on, url: '' };
+      pushRender();
+    });
+  }
+  function pushRender() {
+    var box = $('#push-body'); if (!box) return;
+    var sup = pushSupport(), me = S.me || A.ls('me') || {}, i = PUSH.info, h;
+    if (!sup.ok) {
+      box.innerHTML = sup.why === 'home'
+        ? '<p class="push-note">To get notifications, first add Office Hub to your Home Screen: tap the Share button in Safari, then <b>Add to Home Screen</b>. Open it from the Home Screen and come back here.</p>'
+        : '<p class="push-note">This phone can’t get notifications from Office Hub. It needs iPhone software 16.4 or newer.</p>';
+      return;
+    }
+    if (!i) { box.innerHTML = '<p class="push-note">Checking…</p>'; return; }
+    if (!i.enabled) { box.innerHTML = '<p class="push-note">Notifications aren’t set up for the office yet.' + (me.admin ? ' The v4 setup guide has the steps.' : '') + '</p>'; return; }
+    var perm = Notification.permission, on = !!i.on && perm === 'granted';
+    if (perm === 'denied') { box.innerHTML = '<p class="push-note">Notifications are blocked for Office Hub. Open the iPhone <b>Settings</b> app, tap <b>Notifications</b>, then <b>Office Hub</b>, and turn on <b>Allow Notifications</b>.</p>'; return; }
+    if (on) {
+      h = '<div class="push-state"><span class="push-dot" aria-hidden="true"></span><b>Notifications are on</b></div><p class="push-note">This phone will buzz for new announcements, your time off decisions' + (me.admin ? ' and requests waiting for you' : '') + '.</p>' +
+        '<div class="push-row"><button type="button" class="btn small" data-act="push-test"' + (PUSH.busy ? ' disabled' : '') + '>Send a test</button><button type="button" class="btn small" data-act="push-off"' + (PUSH.busy ? ' disabled' : '') + '>Turn off</button></div>' + pushPrefsHtml(me);
+    } else {
+      h = '<p class="push-note">Get a buzz on this phone for new announcements, your time off decisions' + (me.admin ? ' and requests waiting for you' : '') + '.</p>' +
+        '<button type="button" class="btn primary block" data-act="push-on"' + (PUSH.busy ? ' disabled' : '') + '>Turn on notifications</button>';
+    }
+    if (PUSH.note) h += '<p class="push-note push-msg" role="status">' + esc(PUSH.note) + '</p>';
+    box.innerHTML = h;
+  }
+  /* notification choices (mirror of Trello Office Hub > Settings; same saved choices) */
+  var PP_EV = [['ann', 'New announcements'], ['req', 'Time off requests waiting for me', 1], ['dec', 'Time off approved or not approved'], ['ovr', 'Time off an admin enters for me']];
+  var PP_LVL = { regular: 'Regular', urgent: 'Urgent', silent: 'Silent' };
+  function ppOpt(v, label, cur) { return '<option value="' + v + '"' + (v === cur ? ' selected' : '') + '>' + esc(label) + '</option>'; }
+  function pushPrefsHtml(me) {
+    var v = PUSH.info && PUSH.info.prefs; if (!v) return '';
+    var dr = PUSH.draft || {}, allow = !!v.allow, dis = (allow && !PUSH.busy) ? '' : ' disabled';
+    var h = '<div class="push-prefs"><div class="push-sub">What to get</div>';
+    PP_EV.forEach(function (ev) {
+      if (ev[2] && !(me && me.admin)) return;
+      var d = v.defaults[ev[0]], mine = v.mine[ev[0]] || {}, cur = '';
+      if (mine.on === false) cur = 'off'; else if (mine.lvl) cur = mine.lvl; else if (mine.on === true) cur = d.lvl;
+      if (dr[ev[0]] != null) cur = dr[ev[0]];
+      h += '<div class="pp-row"><label for="ppx-' + ev[0] + '">' + esc(ev[1]) + '</label><select id="ppx-' + ev[0] + '" data-pp="' + ev[0] + '"' + dis + '>' +
+        ppOpt('', 'Office default (' + (d.on ? PP_LVL[d.lvl] : 'Off') + ')', cur) + ppOpt('off', 'Off', cur) + Object.keys(PP_LVL).map(function (k) { return ppOpt(k, PP_LVL[k], cur); }).join('') + '</select></div>';
+    });
+    var qh = dr.qh != null ? dr.qh : !!v.mine.qh, qf = dr.qf || v.mine.qf || '21:00', qt = dr.qt || v.mine.qt || '07:00';
+    h += '<div class="pp-quiet"><label class="pp-check"><input type="checkbox" data-pp="qh"' + (qh ? ' checked' : '') + dis + '> Quiet hours</label><div class="pp-times"><input type="time" data-pp="qf" value="' + esc(qf) + '"' + dis + ' aria-label="Quiet hours start"> <span class="muted">to</span> <input type="time" data-pp="qt" value="' + esc(qt) + '"' + dis + ' aria-label="Quiet hours end"></div><p class="push-note">During quiet hours only Urgent alerts come through.</p></div>';
+    h += '<p class="push-note">Regular: normal banner and your phone’s usual sound. Urgent: marked URGENT and stays on screen until you tap it. Silent: banner with no sound. iPhones can’t play custom sounds or vibrations, and can’t break through Silent Mode or a Focus, so these are best effort.</p>';
+    h += allow ? '<div class="push-row"><button type="button" class="btn small primary" data-act="push-prefs-save"' + (PUSH.busy ? ' disabled' : '') + '>Save choices</button><button type="button" class="btn small" data-act="push-prefs-reset"' + (PUSH.busy ? ' disabled' : '') + '>Use office defaults</button></div>'
+      : '<p class="push-note">Your office admin set these for everyone.</p>';
+    return h + '</div>';
+  }
+  function pushPrefsSave(reset) {
+    if (PUSH.busy) return; PUSH.busy = true; PUSH.note = '';
+    var prefs = {};
+    PP_EV.forEach(function (ev) {
+      var sel = $('#ppx-' + ev[0]); if (reset) { prefs[ev[0]] = null; return; } if (!sel) return;
+      prefs[ev[0]] = sel.value === '' ? null : (sel.value === 'off' ? { on: false } : { on: true, lvl: sel.value });
+    });
+    if (reset) prefs.qh = false; else { prefs.qh = !!($('[data-pp="qh"]') || {}).checked; prefs.qf = ($('[data-pp="qf"]') || {}).value || '21:00'; prefs.qt = ($('[data-pp="qt"]') || {}).value || '07:00'; }
+    pushRender();
+    A.call({ a: 'push.prefs', prefs: prefs }).then(function (j) { if (PUSH.info) PUSH.info.prefs = j; PUSH.draft = null; PUSH.note = 'Saved.'; },
+      function (e) { PUSH.note = e && e.code === 'LOCKED_BY_ADMIN' ? 'Your office admin set these for everyone.' : msg(e); }).then(function () { PUSH.busy = false; pushRender(); });
+  }
+  function pushOn() {
+    if (PUSH.busy || !pushSupport().ok) return;
+    PUSH.busy = true; PUSH.note = ''; pushRender();
+    var ask; try { ask = Notification.requestPermission(); } catch (e) { ask = 'denied'; }   // must be the first thing in the tap
+    Promise.resolve(ask).then(function (perm) {
+      if (perm !== 'granted') { PUSH.note = perm === 'denied' ? '' : 'Notifications were not turned on.'; return; }
+      return pushSubscribe().then(function () { toast('Notifications are on.'); });
+    }).then(null, function (e) { PUSH.note = msg(e && e.code ? e : A.err('PUSH_FAILED')); }).then(function () { PUSH.busy = false; pushRender(); });
+  }
+  function pushOff() {
+    if (PUSH.busy) return; PUSH.busy = true; PUSH.note = ''; pushRender();
+    A.call({ a: 'push.unsubscribe' }).then(null, function () {}).then(function () { return pushLocalOff(); }).then(function () {
+      if (PUSH.info) PUSH.info.on = false; PUSH.busy = false; toast('Notifications are off.'); pushRender();
+    });
+  }
+  function pushTest() {
+    if (PUSH.busy) return; PUSH.busy = true; PUSH.note = ''; pushRender();
+    A.call({ a: 'push.test' }).then(function () { PUSH.note = 'Test sent. It should arrive in a few seconds.'; }, function (e) { PUSH.note = msg(e); }).then(function () { PUSH.busy = false; pushRender(); });
+  }
+  // Phones sometimes change their notification address; quietly re-register every few days.
+  function pushSync() {
+    var st = A.ls('push');
+    if (!st || !st.on || !pushSupport().ok || Notification.permission !== 'granted' || !A.getSession() || S.offline) return;
+    if (st.at && Date.now() - st.at < 3 * 864e5) return;
+    A.call({ a: 'push.info' }).then(function (j) { PUSH.info = j; if (j && j.enabled) return pushSubscribe(); }).then(null, function () {});
+  }
+  // Tapping a notification opens the right tab (after the PIN, if the app was locked).
+  function applyGo() {
+    var g = S.go; if (!g || $('#scr-main').hidden) return;
+    S.go = ''; if (g === 'hub' || g === 'off' || g === 'day') { closeSheet(); setTab(g); }
+  }
   function openSettings() {
     var me = S.me || A.ls('me') || {};
     var h = '<div class="card"><div class="kv"><span>Signed in as</span><b>' + esc(me.name || '') + '</b></div><div class="kv"><span>This phone</span><b>' + esc(me.label || 'Phone') + '</b></div>' +
       '<div class="kv"><span>Locks after</span><b>' + (C.LOCK_AFTER_MIN || 10) + ' min away</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
+    h += '<div class="card"><div class="card-head"><h2>Notifications</h2></div><div id="push-body"><p class="push-note">Checking…</p></div></div>';
     if (me.admin) {
       var adminBtns = '<button type="button" class="btn block" data-act="admin-add">Add a phone</button><button type="button" class="btn block" data-act="admin-phones">Paired phones</button>';
       if (!ddIsConnected()) adminBtns += '<button type="button" class="btn block" data-act="admin-dd">District Day link</button>';
@@ -878,6 +1024,7 @@
     h += '<button type="button" class="btn block" data-act="lock-now">Lock now</button><button type="button" class="btn warn block" data-act="sign-out">Sign out of this phone</button>';
     h += '<p class="readonly-note">Signing documents, acknowledging announcements and approving time off stay in Office Hub on a computer.</p>';
     openSheet('Settings', h);
+    PUSH.note = ''; PUSH.draft = null; pushRender(); pushLoad();
   }
   function adminAdd() {
     openSheet('Add a phone', '<p class="empty">Loading staff…</p>');
@@ -928,12 +1075,16 @@
   function signOut() {
     openSheet('Sign out?', '<p class="muted" style="margin:0">This phone will need a new pairing code from the office to sign in again.</p><button type="button" class="btn warn block" id="so-go">Sign out</button><button type="button" class="btn block" data-close-sheet>Stay signed in</button>');
     $('#so-go').addEventListener('click', function () {
-      var done = function () { stopDrive(); A.forget(); A.setSession(null); S.hub = S.feed = S.to = null; S.days = {}; closeSheet(); showPair('Signed out.'); };
+      var done = function () { stopDrive(); pushLocalOff(); A.forget(); A.setSession(null); S.hub = S.feed = S.to = null; S.days = {}; closeSheet(); showPair('Signed out.'); };
       A.call({ a: 'signout' }).then(done, done);
     });
   }
 
   /* ---------- events ---------- */
+  document.addEventListener('change', function (e) {                    // keep unsaved notification choices when the card redraws
+    var f = e.target && e.target.dataset && e.target.dataset.pp; if (!f) return;
+    PUSH.draft = PUSH.draft || {}; PUSH.draft[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  });
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-close-sheet]')) { closeSheet(); return; }
     var tb = e.target.closest('[data-tab]'); if (tb) { setTab(tb.dataset.tab); return; }
@@ -961,13 +1112,19 @@
     else if (act === 'revoke') { b.disabled = true; A.call({ a: 'admin.revoke', id: id }).then(function () { toast('Phone removed.'); adminPhones(); }, function (er) { b.disabled = false; toast(msg(er), true); }); }
     else if (act === 'lock-now') { closeSheet(); showLock(''); }
     else if (act === 'sign-out') signOut();
+    else if (act === 'push-on') pushOn();
+    else if (act === 'push-off') pushOff();
+    else if (act === 'push-test') pushTest();
+    else if (act === 'push-prefs-save') pushPrefsSave(false);
+    else if (act === 'push-prefs-reset') pushPrefsSave(true);
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { S.hiddenAt = Date.now(); return; }
     if ($('#scr-main').hidden) return;
     if (S.hiddenAt && Date.now() - S.hiddenAt > (C.LOCK_AFTER_MIN || 10) * 60000 && !S.drive) { closeSheet(); showLock(''); return; }
     if (S.drive && !S.wake && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }, function () {});
-    refresh(false); flushArrivals();
+    if (!editing() && Date.now() - (S.lastRefresh || 0) > 15000) refresh(false);
+    flushArrivals();
   });
   window.addEventListener('online', function () { if (!$('#scr-main').hidden) { refresh(false); flushArrivals(); } });
   setInterval(function () { if (!document.hidden && S.tab === 'day' && !$('#scr-main').hidden && $('#sheet-wrap').hidden) { var d = currentDay(); if (d && d.date === today()) { var hero = $('#page-day .hero'); if (hero) { var tmp = document.createElement('div'); tmp.innerHTML = heroHtml(d, dayModel(d)); hero.replaceWith(tmp.firstChild); } } } }, 30000);
@@ -992,6 +1149,9 @@
     });
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () {});
     window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet };
+    var gm = /[#&]go=(hub|off|day)(?:&|$)/.exec(location.hash || '');
+    if (gm) { S.go = gm[1]; if (!/[#&]c=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} } }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (d && d.type === 'ohp-go' && /^(hub|off|day)$/.test(d.go)) { S.go = d.go; applyGo(); if (!$('#scr-main').hidden) refresh(false); } });
     var hasHash = /[#&]c=/.test(location.hash);
     initPair();
     if (A.ls('token') && !hasHash) {
