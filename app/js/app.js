@@ -45,6 +45,56 @@
   function loader(on, text) { var l = $('#app-loader'); if (text) $('#loader-text').textContent = text; if (on) { l.hidden = false; l.classList.remove('is-done'); } else { l.classList.add('is-done'); setTimeout(function () { if (l.classList.contains('is-done')) l.hidden = true; }, 380); } }
   function show(id) { ['scr-pair', 'scr-lock', 'scr-main'].forEach(function (x) { $('#' + x).hidden = x !== id; }); }
   function firstName(n) { return String(n || '').replace(/^(Rep\.|Sen\.)\s+/i, '').split(/\s+/)[0] || ''; }
+  function initialsOf(name) {
+    var parts = String(name || '').replace(/^(Rep\.|Sen\.)\s+/i, '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+  }
+  function avatarHtml(person, cls) {
+    person = person || {};
+    var name = person.name || '', ini = person.initials || initialsOf(name), url = person.avatar || '';
+    var inner = url ? '<img src="' + esc(url) + '" alt="" onerror="this.replaceWith(document.createTextNode(this.parentNode.dataset.ini))">' : esc(ini);
+    return '<span class="avatar' + (cls ? ' ' + cls : '') + '" data-ini="' + esc(ini) + '" aria-hidden="true">' + inner + '</span>';
+  }
+  function previewUrl(raw) {
+    var u = String(raw || '').trim();
+    if (!/^https:\/\//i.test(u)) return '';
+    var rk = '', rm = u.match(/[?&]resourcekey=([^&#]+)/i);
+    if (rm) rk = '?resourcekey=' + rm[1];
+    var m = u.match(/^https:\/\/(?:www\.)?docs\.google\.com\/(document|spreadsheets|presentation)(?:\/u\/\d+)?\/d\/([a-zA-Z0-9_-]+)/i);
+    if (m) return 'https://docs.google.com/' + m[1].toLowerCase() + '/d/' + m[2] + '/preview' + rk;
+    m = u.match(/^https:\/\/(?:www\.)?drive\.google\.com\/(?:drive\/u\/\d+\/)?file\/d\/([a-zA-Z0-9_-]+)/i);
+    if (m) return 'https://drive.google.com/file/d/' + m[1] + '/preview' + rk;
+    m = u.match(/^https:\/\/(?:www\.)?(?:drive|docs)\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/i);
+    if (m) return 'https://drive.google.com/file/d/' + m[1] + '/preview' + rk;
+    return '';
+  }
+  function isDriveUrl(u) { return /https:\/\/(?:www\.)?(?:docs|drive)\.google\.com\//i.test(u || ''); }
+  function openDoc(title, url, preview) {
+    url = String(url || ''); preview = preview || previewUrl(url);
+    var wrap = $('#doc-wrap'), frame = $('#doc-frame'), fb = $('#doc-fallback'), drive = $('#doc-drive'), fl = $('#doc-fallback-link');
+    if (!wrap) { if (url) window.open(url, '_blank', 'noopener'); return; }
+    $('#doc-title').textContent = title || 'Document';
+    var extLabel = isDriveUrl(url) ? 'Open in Drive' : 'Open in Browser';
+    drive.textContent = extLabel; drive.href = url || preview || '#';
+    fl.textContent = extLabel; fl.href = url || preview || '#';
+    if (preview) {
+      fb.hidden = true; frame.hidden = false; frame.src = preview;
+    } else {
+      frame.hidden = true; frame.removeAttribute('src'); fb.hidden = false;
+    }
+    wrap.hidden = false; document.body.classList.add('doc-open');
+  }
+  function closeDoc() {
+    var wrap = $('#doc-wrap'), frame = $('#doc-frame');
+    if (frame) { frame.removeAttribute('src'); frame.hidden = false; }
+    if ($('#doc-fallback')) $('#doc-fallback').hidden = true;
+    if (wrap) wrap.hidden = true;
+    document.body.classList.remove('doc-open');
+  }
+
+
   function greet() { var h = Math.floor(nowMin() / 60); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; }
 
   var MSG = {
@@ -124,7 +174,7 @@
   /* ---------- lock ---------- */
   var lockPin = '', lockBusy = false;
   function showLock(note) {
-    stopDrive(); A.setSession(null);
+    closeDoc(); stopDrive(); A.setSession(null);
     var me = A.ls('me'); $('#lock-hello').textContent = me && me.name ? 'Hi, ' + firstName(me.name) : 'Office Hub';
     lockPin = ''; dots($('#lock-dots'), 0); $('#lock-err').textContent = note || ''; show('scr-lock'); loader(false);
   }
@@ -148,6 +198,50 @@
   }
 
   /* ---------- main ---------- */
+  function hasCache() { return !!(S.hub || S.to || S.feed); }
+  function ddIsConnected() {
+    if (S.ddConnected === true) return true;
+    if (S.ddConnected === false) return false;
+    if (S.ddErr === 'DD_NOT_CONNECTED') return false;
+    return !!(S.feed && S.feed.ok !== false && (S.feed.days || S.feed.today));
+  }
+  function applySync(j) {
+    if (!j) return;
+    if (j.hub) { S.hub = j.hub; A.ls('cache.hub', j.hub); S.hubErr = null; }
+    if (j.to) { S.to = j.to; A.ls('cache.to', j.to); S.toErr = null; }
+    if (j.feed) { S.feed = j.feed; A.ls('cache.feed', j.feed); }
+    if (j.ddConnected === true) { S.ddConnected = true; if (S.ddErr === 'DD_NOT_CONNECTED') S.ddErr = null; }
+    else if (j.ddConnected === false) { S.ddConnected = false; S.ddErr = 'DD_NOT_CONNECTED'; }
+    if (j.ddError) S.ddErr = j.ddError;
+    else if (j.feed) S.ddErr = null;
+    if (j.day && (j.dayId || j.day.id)) {
+      var id = j.dayId || j.day.id;
+      S.days[id] = j.day;
+      var keep = {}; Object.keys(S.days).slice(-6).forEach(function (k) { keep[k] = S.days[k]; });
+      if (!keep[id]) keep[id] = j.day;
+      S.days = keep; A.ls('cache.days', S.days);
+    }
+  }
+  function finishRefresh(errs, full) {
+    var bad = (errs || []).filter(Boolean);
+    var lockErr = bad.filter(function (e) { return e.code === 'LOCKED' || e.code === 'REVOKED'; })[0];
+    if (lockErr) { if (lockErr.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); } else showLock('Please unlock again.'); return; }
+    var net = bad.filter(function (e) { return e.code === 'OFFLINE' || e.code === 'TIMEOUT'; });
+    var off = net.length && net.length === bad.length;
+    S.offline = !!off; $('#offline-bar').hidden = !S.offline;
+    if (full && bad.length && !off) { var e0 = bad.filter(function (e) { return e.code !== 'DD_NOT_CONNECTED'; })[0]; if (e0) toast(msg(e0), true); }
+    renderAll();
+  }
+  function refreshLegacy(full) {
+    var jobs = [
+      A.call({ a: 'hub' }).then(function (j) { S.hub = j; A.ls('cache.hub', j); S.hubErr = null; }, function (e) { S.hubErr = e.code; return e; }),
+      A.call({ a: 'to.view' }).then(function (j) { S.to = j; A.ls('cache.to', j); S.toErr = null; }, function (e) { S.toErr = e.code; return e; }),
+      A.call({ a: 'dd.feed' }).then(function (j) { S.feed = j; A.ls('cache.feed', j); S.ddErr = null; S.ddConnected = true; return loadDay(); }, function (e) {
+        S.ddErr = e.code; if (e.code === 'DD_NOT_CONNECTED') S.ddConnected = false; return e;
+      })
+    ];
+    return Promise.all(jobs).then(function (errs) { finishRefresh(errs, full); });
+  }
   function enterMain(withLoader) {
     S.me = S.me || A.ls('me');
     S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
@@ -156,7 +250,9 @@
     $('#offline-bar').hidden = !S.offline;
     renderAll();
     if (S.offline) { loader(false); return; }
-    if (withLoader || !S.loadedOnce) loader(true, 'Loading Office Hub…');
+    var wait = !hasCache() && (withLoader || !S.loadedOnce);
+    if (wait) loader(true, 'Loading Office Hub…');
+    else loader(false);
     refresh(true).then(function () { S.loadedOnce = true; loader(false); });
     clearInterval(S.refreshT);
     S.refreshT = setInterval(function () { if (!document.hidden && A.getSession()) refresh(false); }, C.REFRESH_MS || 60000);
@@ -164,20 +260,13 @@
   }
   function refresh(full) {
     if (!A.getSession()) return Promise.resolve();
-    var jobs = [
-      A.call({ a: 'hub' }).then(function (j) { S.hub = j; A.ls('cache.hub', j); }),
-      A.call({ a: 'to.view' }).then(function (j) { S.to = j; A.ls('cache.to', j); }),
-      A.call({ a: 'dd.feed' }).then(function (j) { S.feed = j; A.ls('cache.feed', j); return loadDay(); })
-    ];
-    return Promise.all(jobs.map(function (p) { return p.then(function () { return null; }, function (e) { return e; }); })).then(function (errs) {
-      var bad = errs.filter(Boolean);
-      var lockErr = bad.filter(function (e) { return e.code === 'LOCKED' || e.code === 'REVOKED'; })[0];
-      if (lockErr) { if (lockErr.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); } else showLock('Please unlock again.'); return; }
-      var off = bad.filter(function (e) { return e.code === 'OFFLINE' || e.code === 'TIMEOUT'; }).length === 3;
-      S.offline = off; $('#offline-bar').hidden = !off;
-      S.ddErr = errs[2] && errs[2].code; S.hubErr = errs[0] && errs[0].code; S.toErr = errs[1] && errs[1].code;
-      if (full && bad.length && !off) { var e0 = bad.filter(function (e) { return e.code !== 'DD_NOT_CONNECTED'; })[0]; if (e0) toast(msg(e0), true); }
+    return A.call({ a: 'sync' }).then(function (j) {
+      S.offline = false; $('#offline-bar').hidden = true;
+      applySync(j);
       renderAll();
+    }, function (e) {
+      if (e && (e.code === 'BAD_REQUEST' || e.code === 'ERROR')) return refreshLegacy(full);
+      finishRefresh([e], full);
     });
   }
   function upcoming() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date >= t; }); }
@@ -198,41 +287,44 @@
     $$('.tab').forEach(function (b) { b.classList.toggle('is-active', b.dataset.tab === t); });
     $$('.tab-page').forEach(function (p) { p.hidden = p.dataset.page !== t; });
     if (!quiet) window.scrollTo(0, 0);
-    if (t === 'day') renderDay();
+    if (t === 'day') {
+      renderDay();
+      var id = pickDefault();
+      if (id && !S.days[id] && A.getSession() && !S.offline) {
+        A.call({ a: 'dd.day', id: id }).then(function (j) {
+          S.days[id] = j.day; A.ls('cache.days', S.days); if (S.sel === id || pickDefault() === id) renderDay();
+        }, function () {});
+      }
+    }
   }
   function renderAll() { renderHub(); renderDay(); renderOff(); }
   function gearBtn() { return '<button type="button" class="icon-btn" data-act="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>'; }
 
   /* ---------- Office Hub tab ---------- */
-  function whoOutRows(list) {
-    var t = today();
+  function todayBadge(kind) {
+    return kind === 'in' ? 'ok' : kind === 'wfh' ? 'ok' : kind === 'part' ? 'pend' : kind === 'out' ? '' : 'off';
+  }
+  function todayRows(list) {
     return list.map(function (w) {
-      var isNow = w.start <= t && w.end >= t;
-      var when = w.mode === 'custom' ? fShort(w.start) + ' · ' + fHM(w.from) + '–' + fHM(w.to) : fRange(w.start, w.end);
-      var tag = w.kind === 'wfh' ? (isNow ? 'Working from home' : 'WFH') : (isNow ? (w.end > t ? 'Back ' + fShort(addDays(w.end, 1)).replace(/^\w+, /, '') : 'Out today') : 'Out');
-      return '<li><div class="row-main"><div class="row-title">' + esc(w.name) + (w.me ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div><div class="row-sub">' + esc(when) + '</div></div><div class="row-side"><span class="badge ' + (isNow ? 'ok' : '') + '">' + esc(tag) + '</span></div></li>';
+      return '<li class="today-row">' + avatarHtml(w) + '<div class="row-main"><div class="row-title">' + esc(w.name) + (w.me ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div>' +
+        (w.sub ? '<div class="row-sub">' + esc(w.sub) + '</div>' : '') + '</div><div class="row-side"><span class="badge ' + todayBadge(w.kind) + '">' + esc(w.label || '') + '</span></div></li>';
     }).join('');
   }
   function renderHub() {
-    var el = $('#page-hub'), h = S.hub || {}, me = S.me || {};
-    var html = '<div class="page-head"><div><h1>Office Hub</h1><p class="page-sub">' + esc(greet() + (me.name ? ', ' + firstName(me.name) : '')) + ' · ' + esc(fShort(today())) + '</p></div>' + gearBtn() + '</div>';
+    var el = $('#page-hub'), h = S.hub || {}, me = S.me || h.me || {};
+    if (h.me) { if (h.me.avatar && !me.avatar) me.avatar = h.me.avatar; if (h.me.initials) me.initials = h.me.initials; S.me = me; }
+    var html = '<div class="page-head"><div class="greet-row">' + avatarHtml(me, 'avatar-lg') + '<div><h1>Office Hub</h1><p class="page-sub">' + esc(greet() + (me.name ? ', ' + firstName(me.name) : '')) + ' · ' + esc(fShort(today())) + '</p></div></div>' + gearBtn() + '</div>';
     if (!standalone()) html += '<div class="hint"><span>📲</span><span>Add Office Hub to your Home Screen: tap <b>Share</b>, then <b>Add to Home Screen</b>. It opens full screen like an app.</span></div>';
-    var up = upcoming()[0];
-    if (up) {
-      var meets = (up.items || []).filter(function (i) { return i.k === 'meeting'; }).length;
-      var sl = locOf(up.start).label;
-      html += '<button type="button" class="card" data-act="open-day" data-id="' + esc(up.id) + '" style="text-align:left;cursor:pointer;font:inherit;width:100%"><div class="card-head"><h2>Next District Day</h2><span class="badge ok">Finalized</span></div>' +
-        '<div class="row-title">' + esc(up.date === today() ? 'Today' : fShort(up.date)) + (up.title ? ' · ' + esc(up.title) : '') + '</div><div class="row-sub">Leave ' + esc(sl === 'Home' ? 'home' : sl) + ' ' + esc(fT(up.leaveAt)) + ' · ' + meets + ' meeting' + (meets === 1 ? '' : 's') + ' · back about ' + esc(fT(up.arriveEnd)) + '</div></button>';
-    }
-    var wo = h.whoOut || [];
-    html += '<div class="card"><div class="card-head"><h2>Who’s out</h2><span class="muted" style="font-size:12.5px">Next 2 weeks</span></div>' + (wo.length ? '<ul class="rows">' + whoOutRows(wo.slice(0, 8)) + '</ul>' : '<p class="empty">Everyone is in.</p>') + '</div>';
+    var who = h.whoToday || [];
+    html += '<div class="card"><div class="card-head"><h2>Today</h2><span class="muted" style="font-size:12.5px">' + esc(fShort(today())) + '</span></div>' +
+      (who.length ? '<ul class="rows">' + todayRows(who) + '</ul>' : '<p class="empty">' + (S.offline && !h.whoToday ? 'No saved copy on this phone yet.' : 'No staff list yet.') + '</p>') + '</div>';
     var ann = h.announcements || [];
     html += '<div class="card"><div class="card-head"><h2>Announcements</h2>' + (h.canPost ? '<button type="button" class="btn small" data-act="ann-new"' + (S.offline ? ' disabled' : '') + '>New announcement</button>' : '') + '</div>' + (ann.length ? '<ul class="rows">' + ann.slice(0, 6).map(function (a, i) {
       var long = (a.message || '').length > 160, open = S.annOpen[a.id];
       var when = a.created ? stamp(a.created.length > 10 ? a.created : a.created + 'T18:00:00Z').replace(/, \d.*$/, '') : '';
       return '<li><div class="row-main"><div class="row-title">' + esc(a.title) + '</div><div class="row-sub">' + esc([a.author, when].filter(Boolean).join(' · ')) + '</div>' +
         (a.message ? '<p class="ann-msg">' + esc(long && !open ? a.message.slice(0, 150) + '…' : a.message) + '</p>' + (long ? '<button type="button" class="ann-more" data-act="ann" data-id="' + esc(a.id) + '">' + (open ? 'Show less' : 'Read more') + '</button>' : '') : '') +
-        (a.url ? '<div style="margin-top:6px"><a class="doc-open" href="' + esc(a.url) + '" target="_blank" rel="noopener">Open link ›</a></div>' : '') + '</div>' + (i === 0 ? '<div class="row-side"><span class="badge">New</span></div>' : '') + '</li>';
+        (a.url ? '<div style="margin-top:6px"><button type="button" class="doc-open" data-act="open-doc" data-title="' + esc(a.title) + '" data-url="' + esc(a.url) + '">Open link ›</button></div>' : '') + '</div>' + (i === 0 ? '<div class="row-side"><span class="badge">New</span></div>' : '') + '</li>';
     }).join('') + '</ul>' : '<p class="empty">No announcements right now.</p>') + '</div>';
     var docs = h.documents || [];
     var cats = ['All'].concat(docs.map(function (d) { return d.category; }).filter(function (c, i, a) { return c && a.indexOf(c) === i; }));
@@ -241,7 +333,7 @@
     var toSign = docs.filter(function (d) { return d.needsSign; }).length;
     html += '<div class="card"><div class="card-head"><h2>Documents</h2>' + (toSign ? '<span class="badge pend">' + toSign + ' to sign</span>' : '') + '</div>' +
       (docs.length ? '<div class="chips">' + cats.map(function (c) { return '<button type="button" class="chip' + (c === S.docCat ? ' is-active' : '') + '" data-act="cat" data-cat="' + esc(c) + '">' + esc(c) + '</button>'; }).join('') + '</div><ul class="rows">' + shown.slice(0, 20).map(function (d) {
-        return '<li><div class="row-main"><div class="row-title">' + esc(d.title) + '</div><div class="row-sub">' + esc(d.needsSign ? 'Please sign in Office Hub on a computer' : (d.desc || d.category)) + '</div></div><div class="row-side">' + (d.url ? '<a class="doc-open" href="' + esc(d.url) + '" target="_blank" rel="noopener">Open ›</a>' : '') + (d.needsSign ? '<span class="badge pend">Sign</span>' : '<span class="badge off">' + esc(d.category) + '</span>') + '</div></li>';
+        return '<li><div class="row-main"><div class="row-title">' + esc(d.title) + '</div><div class="row-sub">' + esc(d.needsSign ? 'Please sign in Office Hub on a computer' : (d.desc || d.category)) + '</div></div><div class="row-side">' + (d.url ? '<button type="button" class="doc-open" data-act="open-doc" data-title="' + esc(d.title) + '" data-url="' + esc(d.url) + '" data-preview="' + esc(d.preview || '') + '">Open ›</button>' : '') + (d.needsSign ? '<span class="badge pend">Sign</span>' : '<span class="badge off">' + esc(d.category) + '</span>') + '</div></li>';
       }).join('') + '</ul>' : '<p class="empty">No documents yet.</p>') + '</div>';
     var hol = h.holidays || [];
     if (hol.length) html += '<div class="card"><div class="card-head"><h2>Office holidays</h2></div><ul class="rows">' + hol.map(function (x) {
@@ -517,6 +609,7 @@
     if (to.ready === false && !(to.policies || []).length) { el.innerHTML = html + '<div class="card"><p class="empty">' + esc(MSG.NO_TIMEOFF) + '</p></div>'; return; }
     if (!to.ready) { el.innerHTML = html + '<div class="card"><p class="empty">This phone isn’t linked to a staff member. Ask the office for a new pairing code.</p></div>'; return; }
     html += '<button type="button" class="btn primary block" data-act="new-req"' + (S.offline ? ' disabled' : '') + '>Request time off</button>';
+    if (to.canOverride) html += '<button type="button" class="btn block" data-act="override-req"' + (S.offline ? ' disabled' : '') + '>Add time off for staff</button>';
     if (to.canDecide) html += pendingCard(to.pending || []);
     setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length);
     var pols = to.policies || [];
@@ -701,6 +794,67 @@
       });
     });
   }
+
+  function openOverride() {
+    var to = S.to || {}, staff = to.staff || [], pols = to.policies || [], t = today();
+    if (!to.canOverride) { toast('Only office admins can add time off for staff.', true); return; }
+    if (!staff.length || !pols.length) { toast(MSG.NO_TIMEOFF, true); return; }
+    openSheet('Add time off for staff',
+      '<p class="summary">Admin override. Approved right away. Skips notice, limits and approval. It still counts against the person’s balance.</p>' +
+      '<form class="req" id="ov-form" novalidate>' +
+      '<div class="f"><label for="ov-emp">Staff member</label><select id="ov-emp">' + staff.map(function (p) { return '<option value="' + esc(p.emp) + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="f"><label for="ov-pol">Type</label><select id="ov-pol">' + pols.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="seg" id="ov-mode"><label class="on"><input type="radio" name="ovm" value="full" checked>Full days</label><label><input type="radio" name="ovm" value="custom">Part of a day</label></div>' +
+      '<div class="f2" id="ov-days"><div class="f"><label for="ov-start">First day</label><input type="date" id="ov-start" value="' + t + '"></div><div class="f" id="ov-end-wrap"><label for="ov-end">Last day</label><input type="date" id="ov-end" value="' + t + '"></div></div>' +
+      '<div class="f2" id="ov-times" hidden><div class="f"><label for="ov-from">Out from</label><input type="time" id="ov-from" value="13:00" step="900"></div><div class="f"><label for="ov-to">Back at</label><input type="time" id="ov-to" value="17:00" step="900"></div></div>' +
+      '<div class="f"><label for="ov-reason">Reason / note (optional)</label><textarea id="ov-reason" maxlength="1000"></textarea></div>' +
+      '<div class="summary" id="ov-sum"></div><p class="form-error" id="ov-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="ov-go">Add and approve</button></form>');
+    var f = $('#ov-form');
+    function mode() { var c = $('input[name="ovm"]:checked', f); return c ? c.value : 'full'; }
+    function empOf() { var id = $('#ov-emp').value; return staff.filter(function (p) { return p.emp === id; })[0] || { name: 'them' }; }
+    function pol() { var id = $('#ov-pol').value; return pols.filter(function (p) { return p.id === id; })[0]; }
+    function upd() {
+      var m = mode();
+      $$('#ov-mode label').forEach(function (l) { l.classList.toggle('on', $('input', l).checked); });
+      $('#ov-times').hidden = m !== 'custom'; $('#ov-end-wrap').hidden = m === 'custom';
+      var s = $('#ov-start').value, e = m === 'custom' ? s : $('#ov-end').value;
+      if (m === 'full' && s && e < s) { $('#ov-end').value = s; e = s; }
+      var n = workdayCount(s, e), sum = $('#ov-sum'), name = empOf().name, p = pol(), txt, warn = false;
+      if (m === 'custom') {
+        var a = /^(\d\d):(\d\d)/.exec($('#ov-from').value), b = /^(\d\d):(\d\d)/.exec($('#ov-to').value);
+        var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
+        txt = n ? num(hrs) + ' hr on ' + fShort(s) + ' for ' + name : 'That day isn’t on ' + name + '’s schedule.';
+        warn = !n || hrs <= 0;
+      } else {
+        txt = n ? dy(n) + ' for ' + name + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ')' : 'None of those days are on ' + name + '’s schedule.';
+        warn = !n;
+      }
+      if (p && p.limit != null && p.balance && !p.balance.none && n) txt += ' · still counts against their balance';
+      txt += ' · approved right away (override)';
+      sum.textContent = txt; sum.className = 'summary' + (warn ? ' warn' : '');
+    }
+    f.addEventListener('change', upd); f.addEventListener('input', upd); upd();
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var m = mode(), start = $('#ov-start').value, end = m === 'custom' ? start : $('#ov-end').value;
+      if (!start || !end || end < start) { $('#ov-err').textContent = MSG.BAD_DATES; return; }
+      var r = { emp: $('#ov-emp').value, pol: $('#ov-pol').value, start: start, end: end, mode: m, from: m === 'custom' ? $('#ov-from').value.slice(0, 5) : '', to: m === 'custom' ? $('#ov-to').value.slice(0, 5) : '', reason: $('#ov-reason').value.trim() };
+      var btn = $('#ov-go'); btn.disabled = true; btn.textContent = 'Saving…'; $('#ov-err').textContent = '';
+      A.call({ a: 'to.override', req: r }).then(function (j) {
+        closeSheet();
+        var t = 'Added and approved for ' + (j.name || empOf().name) + ' (admin override).';
+        var mail = j.mail || {};
+        if (mail.error) t += ' Saved, but the email could not be sent.';
+        else if (mail.missing && mail.missing.length) t += ' No email on file for ' + mail.missing.join(', ') + '.';
+        else if (mail.sent) t += ' They will get an email.';
+        toast(t, !!mail.error); return refresh(false);
+      }, function (er) {
+        btn.disabled = false; btn.textContent = 'Add and approve';
+        $('#ov-err').textContent = er.code === 'OVERLAP' ? MSG.OVERLAP + (er.start ? ' (' + fRange(er.start, er.end) + ')' : '') : msg(er);
+      });
+    });
+  }
   function cancelReq(id) {
     var r = ((S.to && S.to.requests) || []).filter(function (x) { return x.id === id; })[0]; if (!r) return;
     openSheet('Cancel request?', '<div class="card"><div class="row-title">' + esc(r.polName) + '</div><div class="row-sub">' + esc(reqWhen(r)) + ' · ' + esc(reqAmount(r)) + '</div></div>' +
@@ -715,7 +869,12 @@
     var me = S.me || A.ls('me') || {};
     var h = '<div class="card"><div class="kv"><span>Signed in as</span><b>' + esc(me.name || '') + '</b></div><div class="kv"><span>This phone</span><b>' + esc(me.label || 'Phone') + '</b></div>' +
       '<div class="kv"><span>Locks after</span><b>' + (C.LOCK_AFTER_MIN || 10) + ' min away</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
-    if (me.admin) h += '<div class="card"><div class="card-head"><h2>Office admin</h2></div><div style="display:flex;flex-direction:column;gap:8px"><button type="button" class="btn block" data-act="admin-add">Add a phone</button><button type="button" class="btn block" data-act="admin-phones">Paired phones</button><button type="button" class="btn block" data-act="admin-dd">District Day link</button></div></div>';
+    if (me.admin) {
+      var adminBtns = '<button type="button" class="btn block" data-act="admin-add">Add a phone</button><button type="button" class="btn block" data-act="admin-phones">Paired phones</button>';
+      if (!ddIsConnected()) adminBtns += '<button type="button" class="btn block" data-act="admin-dd">District Day link</button>';
+      h += '<div class="card"><div class="card-head"><h2>Office admin</h2></div><div style="display:flex;flex-direction:column;gap:8px">' + adminBtns + '</div></div>';
+      if (ddIsConnected()) h += '<button type="button" class="link-btn" data-act="admin-dd-change">Change connection</button>';
+    }
     h += '<button type="button" class="btn block" data-act="lock-now">Lock now</button><button type="button" class="btn warn block" data-act="sign-out">Sign out of this phone</button>';
     h += '<p class="readonly-note">Signing documents, acknowledging announcements and approving time off stay in Office Hub on a computer.</p>';
     openSheet('Settings', h);
@@ -751,13 +910,20 @@
       }).join('') + '</ul></div>' : '<p class="empty">No phones yet.</p>';
     }, function (e) { $('#sheet-body').innerHTML = '<p class="form-error">' + esc(msg(e)) + '</p>'; });
   }
-  function adminDd() {
-    openSheet('District Day link', '<p class="muted" style="margin:0">Paste the District Day planner’s Web App link (from the District Day script: Deploy → Manage deployments → Web app URL, ending in /exec). The office server checks it and links with its own read key; no Trello keys are used.</p>' +
-      '<div class="f"><label for="dd-url">District Day link</label><input id="dd-url" type="url" inputmode="url" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div><p class="form-error" id="dd-err"></p><button type="button" class="btn primary block" id="dd-go">Connect</button>');
+  function adminDd(changing) {
+    openSheet(changing ? 'New District Day link' : 'District Day link', '<p class="muted" style="margin:0">Paste the District Day planner’s Web App link (from the District Day script: Deploy → Manage deployments → Web app URL, ending in /exec). The office server checks it and links with its own read key; no Trello keys are used.</p>' +
+      '<div class="f"><label for="dd-url">District Day link</label><input id="dd-url" type="url" inputmode="url" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div><p class="form-error" id="dd-err"></p><button type="button" class="btn primary block" id="dd-go">' + (changing ? 'Save new link' : 'Connect') + '</button>');
     $('#dd-go').addEventListener('click', function () {
       var b = $('#dd-go'); b.disabled = true; $('#dd-err').textContent = '';
-      A.call({ a: 'admin.dd', url: $('#dd-url').value.trim() }).then(function () { closeSheet(); toast('District Day is connected.'); S.ddErr = null; return refresh(false); }, function (e) { b.disabled = false; $('#dd-err').textContent = msg(e); });
+      A.call({ a: 'admin.dd', url: $('#dd-url').value.trim() }).then(function () { closeSheet(); toast('District Day is connected.'); S.ddErr = null; S.ddConnected = true; return refresh(false); }, function (e) { b.disabled = false; $('#dd-err').textContent = msg(e); });
     });
+  }
+  function adminDdChange() {
+    openSheet('Change connection',
+      '<p class="summary">District Day is already connected. Only change this if the office set up a new District Day script.</p>' +
+      '<button type="button" class="btn primary block" id="dd-change-go">Continue</button>' +
+      '<button type="button" class="btn block" data-close-sheet>Cancel</button>');
+    $('#dd-change-go').addEventListener('click', function () { adminDd(true); });
   }
   function signOut() {
     openSheet('Sign out?', '<p class="muted" style="margin:0">This phone will need a new pairing code from the office to sign in again.</p><button type="button" class="btn warn block" id="so-go">Sign out</button><button type="button" class="btn block" data-close-sheet>Stay signed in</button>');
@@ -782,12 +948,16 @@
     else if (act === 'ann') { S.annOpen[id] = !S.annOpen[id]; renderHub(); }
     else if (act === 'cat') { S.docCat = b.dataset.cat; renderHub(); }
     else if (act === 'new-req') openRequest();
+    else if (act === 'override-req') openOverride();
+    else if (act === 'open-doc') { e.preventDefault(); openDoc(b.dataset.title, b.dataset.url, b.dataset.preview); }
+    else if (act === 'doc-close') closeDoc();
     else if (act === 'decide') openDecide(id, b.dataset.kind);
     else if (act === 'ann-new') openAnnounce();
     else if (act === 'cancel-req') cancelReq(id);
     else if (act === 'admin-add') adminAdd();
     else if (act === 'admin-phones') adminPhones();
-    else if (act === 'admin-dd') adminDd();
+    else if (act === 'admin-dd') adminDd(false);
+    else if (act === 'admin-dd-change') adminDdChange();
     else if (act === 'revoke') { b.disabled = true; A.call({ a: 'admin.revoke', id: id }).then(function () { toast('Phone removed.'); adminPhones(); }, function (er) { b.disabled = false; toast(msg(er), true); }); }
     else if (act === 'lock-now') { closeSheet(); showLock(''); }
     else if (act === 'sign-out') signOut();

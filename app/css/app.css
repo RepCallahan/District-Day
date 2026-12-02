@@ -99,7 +99,7 @@ h1, h2, h3 { margin: 0; letter-spacing: -.02em; color: var(--navy); }
 .warnbox { background: var(--red-soft); color: var(--red); border: 1px solid var(--red-line); border-radius: var(--radius-sm); padding: 10px 13px; font-size: 13.5px; font-weight: 550; }
 .ann-msg { margin: 6px 0 0; color: var(--text); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ann-more { background: none; border: 0; padding: 4px 0 0; color: var(--navy); font-weight: 600; font-size: 13px; cursor: pointer; }
-.doc-open { font-size: 13px; font-weight: 650; text-decoration: none; color: var(--navy); white-space: nowrap; }
+.doc-open { font-size: 13px; font-weight: 650; text-decoration: none; color: var(--navy); white-space: nowrap; appearance: none; background: none; border: 0; padding: 0; font: inherit; font-size: 13px; font-weight: 650; color: var(--navy); cursor: pointer; }
 
 /* ---------- District Day ---------- */
 .day-pills { display: flex; gap: 8px; overflow-x: auto; padding: 2px 1px 4px; scrollbar-width: none; }
@@ -212,3 +212,41 @@ form.req { display: flex; flex-direction: column; gap: 12px; }
 .chk input { width: 20px; height: 20px; margin-top: 1px; accent-color: var(--navy); flex: none; }
 .f .opt, .chk .opt { font-weight: 500; color: var(--faint); }
 details.office-link > summary { cursor: pointer; }
+
+/* ---------- v3: today roster, avatars, in-app docs, map stacking ---------- */
+.greet-row { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.greet-row h1 { margin: 0; }
+.avatar { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .02em; overflow: hidden; flex: 0 0 auto; text-transform: uppercase; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-lg { width: 44px; height: 44px; font-size: 14px; }
+.today-row { align-items: center; }
+.today-row .avatar { margin-right: 2px; }
+
+/* Leaflet/MapLibre panes use z-index 400–1000; keep them inside this context so sheets sit on top. */
+.map-card, .map, #day-map {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+.map-card { z-index: 0; }
+.leaflet-container, .maplibregl-map, .leaflet-gl-layer { z-index: 0 !important; }
+.sheet-wrap { z-index: 2000; }
+.toast { z-index: 3000; }
+.tabbar { z-index: 30; }
+
+.doc-wrap { position: fixed; inset: 0; z-index: 2500; background: #0f1928; display: flex; flex-direction: column; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+.doc-wrap[hidden] { display: none !important; }
+.doc-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #1b365d; color: #fff; min-height: 52px; }
+.doc-bar h2 { flex: 1; font-size: 16px; font-weight: 650; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-bar .icon-btn { color: #fff; background: transparent; border: 0; }
+.doc-bar .btn.small { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.28); flex: 0 0 auto; }
+.doc-wrap iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+.doc-fallback { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; padding: 24px; text-align: center; }
+.doc-fallback[hidden] { display: none !important; }
+.doc-fallback p { margin: 0; color: rgba(255,255,255,.85); }
+body.doc-open { overflow: hidden; }
+
+.link-btn { appearance: none; background: none; border: 0; padding: 0; margin: 8px 2px 0; font: inherit; font-size: 13px; font-weight: 650; color: var(--navy); cursor: pointer; }
+.link-btn:active { opacity: .7; }

@@ -1,13 +1,13 @@
 /* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v2';
+var CACHE = 'office-hub-phone-v3b';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=2', 'js/config.js?v=2', 'js/api.js?v=2', 'js/app.js?v=2',
-  'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png',
-  'vendor/leaflet.js?v=1', 'vendor/leaflet.css?v=1', 'vendor/maplibre-gl.js?v=1', 'vendor/maplibre-gl.css?v=1', 'vendor/maplibre-gl-leaflet.js?v=1'
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=3.1', 'js/config.js?v=3.1', 'js/api.js?v=3.1', 'js/app.js?v=3.1',
+  'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
+/* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return Promise.all(SHELL.map(function (u) { return c.add(u).catch(function () {}); })); }).then(function () { return self.skipWaiting(); }));
 });
