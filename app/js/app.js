@@ -10,7 +10,8 @@
   };
   var S = { me: null, tab: 'hub', hub: null, feed: null, days: {}, to: null, sel: null, past: false, docCat: 'All', offline: false,
     drive: false, wake: null, watch: null, pos: null, loadedOnce: false, hiddenAt: 0, refreshT: null, annOpen: {},
-    st: null, stDd: null, fast: false, busy: null, lastTry: 0, netFails: 0, feedAt: 0, offPin: null, offPinAt: 0 };   // v6
+    st: null, stDd: null, fast: false, busy: null, lastTry: 0, netFails: 0, feedAt: 0, offPin: null, offPinAt: 0,   // v6
+    fidP: null, fidPay: null };   // v8: Face ID answer being checked / waiting for a connection
 
   /* ---------- tiny helpers ---------- */
   function $(s, r) { return (r || document).querySelector(s); }
@@ -100,9 +101,9 @@
 
   var MSG = {
     OFFLINE: 'No connection. Showing the last saved copy.', TIMEOUT: 'The office server took too long. Try again.',
-    NO_URL: 'Open the pairing link from the office, or paste the office link under “Office link”.',
+    NO_URL: 'This app doesn’t have the office link yet. Open the setup link from the office, or paste the office link under “Other ways to set up”.',
     NO_ADDON: 'The office server is not ready for phones yet. Ask the office to add the Phone add-on.',
-    BAD_CODE: 'That code didn’t work. Codes work once and expire after 15 minutes.', SLOW_DOWN: 'Too many tries. Wait 15 minutes and try again.',
+    BAD_CODE: 'That code didn’t work. Check the numbers, or ask the office for a new code (each code works once).', SLOW_DOWN: 'Too many tries. Wait 15 minutes and try again.',
     BAD_PIN: 'Wrong PIN.', REVOKED: 'This phone was signed out. Ask the office for a new pairing code.', LOCKED: 'Please unlock again.',
     TOO_MANY: 'Too many phones are paired. Ask the office to remove an old one.', BUSY: 'The office server is busy. Try again in a moment.',
     FORBIDDEN: 'Only office admins can do that.', NO_PERSON: 'Pick a staff member.', DD_NOT_CONNECTED: 'District Day isn’t connected yet. An admin can connect it in Settings.',
@@ -144,12 +145,13 @@
   function pairReset() { pairPin = ''; pairFirst = ''; dots($('#pair-dots'), 0); $('#pair-pin-prompt').textContent = 'Create a 4-digit PIN'; }
   function showPair(note) {
     show('scr-pair'); loader(false); $('#pair-step-code').hidden = false; $('#pair-step-pin').hidden = true; pairReset();
+    $('#pair-home-hint').hidden = standalone() || !/iPhone|iPad|iPod/.test(navigator.userAgent) || !!$('#pair-code').value;   // v8: set up inside the Home Screen app
     $('#pair-err').textContent = note || '';
   }
   function pairNext() {
     var code = $('#pair-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
     var u = $('#pair-url').value.trim();
-    if (code.length !== 8) { $('#pair-err').textContent = 'Enter the 8-character code (for example ABCD-2345).'; return; }
+    if (!/^\d{6}$/.test(code) && code.length !== 8) { $('#pair-err').textContent = 'Enter the 6-digit pairing code from the office (for example 482-913).'; return; }   // v8 (8-character codes still work)
     if (!A.isUrl(u)) { $('#pair-url-wrap').open = true; $('#pair-err').textContent = MSG.NO_URL; return; }
     $('#pair-err').textContent = ''; $('#pair-step-code').hidden = true; $('#pair-step-pin').hidden = false; pairReset();
   }
@@ -175,11 +177,11 @@
   /* ---------- lock ---------- */
   var lockPin = '', lockBusy = false;
   function showLock(note, auto) {
-    closeDoc(); stopDrive(); A.setSession(null);
+    closeDoc(); stopDrive(); A.setSession(null); A.setPending(null); S.fidP = null; S.fidPay = null;
     var me = A.ls('me'); $('#lock-hello').textContent = me && me.name ? 'Hi, ' + firstName(me.name) : 'Office Hub';
     lockPin = ''; dots($('#lock-dots'), 0); $('#lock-err').textContent = note || ''; show('scr-lock'); loader(false);
     var fid = !!(A.ls('faceid') || {}).on; $('#lock-faceid').hidden = !fid;
-    if (fid && auto) setTimeout(function () { lockFaceId(true); }, 350);
+    if (fid && auto) lockFaceId(true);                             // v8: no pause; Face ID starts at once
   }
   function lockDigit(d) {
     if (lockBusy || lockPin.length >= 4) return;
@@ -211,7 +213,7 @@
   function applySync(j) {
     if (!j) return;
     if (j.hub) { S.hub = j.hub; A.ls('cache.hub', j.hub); S.hubErr = null; }
-    if (j.v5) { S.v5 = j.v5; A.ls('v5', j.v5); if (!j.v5.faceId && (A.ls('faceid') || {}).on) A.ls('faceid', null); }
+    if (j.v5) { S.v5 = j.v5; A.ls('v5', j.v5); if (!j.v5.faceId && (A.ls('faceid') || {}).on) { A.ls('faceid', null); A.ls('fidnext', null); } }
     if (j.badge != null) appBadge(+j.badge || 0);
     if (j.to) { S.to = j.to; A.ls('cache.to', j.to); S.toErr = null; }
     if (j.feed) { S.feed = j.feed; A.ls('cache.feed', j.feed); }
@@ -251,7 +253,7 @@
     ];
     return Promise.all(jobs).then(function (errs) { finishRefresh(errs, full); });
   }
-  function enterMain(withLoader) {
+  function enterMain(withLoader, fastPay) {
     S.me = S.me || A.ls('me');
     S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
     S.tab = A.ls('tab') || 'hub';
@@ -265,7 +267,7 @@
     if (wait) loader(true, 'Loading Office Hub…');
     else loader(false);
     S.st = null;
-    refresh(true).then(function () { S.loadedOnce = true; loader(false); });
+    (fastPay ? fastUnlock(fastPay) : refresh(true)).then(function () { S.loadedOnce = true; loader(false); });   // v8: Face ID answer and the office data in one trip
     flushArrivals();
     applyGo(); setTimeout(pushSync, 4000); outboxCheck();
   }
@@ -283,11 +285,20 @@
     if (S.st && S.stDd === req.dd && !OUT.n) req.since = S.st;   // v6: "anything new since?" (tiny answer when nothing changed)
     S.busy = A.call(req).then(function (j) {
       S.busy = null;
+      syncDone(j, req.dd);
+    }, function (e) {
+      S.busy = null;
+      if (e && (e.code === 'BAD_REQUEST' || e.code === 'ERROR')) return refreshLegacy(full);
+      finishRefresh([e], full);
+    });
+    return S.busy;
+  }
+  function syncDone(j, dd) {                                     // v8: shared by refresh and the quick Face ID unlock
       S.offline = false; S.lastRefresh = Date.now(); reconnectDone(); offlineBar();
       S.fast = !!j.st;
       if (j.same) return;
       if (OUT.n) { S.st = null; return; }                      // a change of mine is still saving: keep what's on screen
-      S.st = j.st || null; S.stDd = req.dd;
+      S.st = j.st || null; S.stDd = dd;
       if (j.feed) S.feedAt = Date.now();
       var prevAnn = S.hub && S.hub.announcements ? S.hub.announcements.map(function (a) { return a.id; }) : null;
       applySync(j);
@@ -297,12 +308,6 @@
       }
       renderAll();
       setTimeout(maybeWelcome, 700);
-    }, function (e) {
-      S.busy = null;
-      if (e && (e.code === 'BAD_REQUEST' || e.code === 'ERROR')) return refreshLegacy(full);
-      finishRefresh([e], full);
-    });
-    return S.busy;
   }
   /* ---------- v6: stay connected by itself ---------- */
   var RC = { t: null, wt: null, i: 0, steps: [1000, 2000, 4000, 8000, 15000] };
@@ -332,6 +337,16 @@
   // Opened without a connection (saved copy): finish signing in by itself once the connection is back.
   function silentUnlock() {
     if (A.getSession()) return Promise.resolve(true);
+    if (S.fidP) return S.fidP.then(function () { return !!A.getSession(); }, function () { return false; });   // v8: Face ID answer still being checked
+    if (S.fidPay) {                                              // v8: Face ID passed while offline: send the same answer once the connection is back
+      var pay = S.fidPay;
+      return A.call(pay, { noAuth: true, noRetry: true }).then(function (j) { S.fidPay = null; fidSigned(j); return true; }, function (e) {
+        if (e && (e.code === 'OFFLINE' || e.code === 'TIMEOUT' || e.code === 'NO_ADDON')) { S.netFails++; S.offline = true; offlineBar(); reconnectSoon(); return false; }
+        S.fidPay = null;
+        if (e && e.code === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); return false; }
+        showLock('', true); return false;
+      });
+    }
     if (S.offPin && Date.now() - S.offPinAt < 12 * 3600000) {
       return A.unlock(S.offPin).then(function (j) { S.offPin = null; S.me = j.me; return true; }, function (e) {
         if (e && (e.code === 'OFFLINE' || e.code === 'TIMEOUT' || e.code === 'NO_ADDON')) { S.netFails++; S.offline = true; offlineBar(); reconnectSoon(); return false; }
@@ -1085,13 +1100,13 @@
     }).then(function (cred) {
       if (!cred) throw A.err('FACE_ID_CANCELLED');
       return A.call({ a: 'wa.register', cdj: bytesB64u(cred.response.clientDataJSON), ao: bytesB64u(cred.response.attestationObject) });
-    }).then(function (j) { A.ls('faceid', { on: true, id: j.credId }); return j; }, function (e) {
+    }).then(function (j) { A.ls('faceid', { on: true, id: j.credId }); if (j.next && j.next.c) A.ls('fidnext', j.next); return j; }, function (e) {
       if (e && (e.name === 'NotAllowedError' || e.name === 'AbortError')) throw A.err('FACE_ID_CANCELLED');
       if (e && e.name && !e.code) throw A.err('FACE_ID_FAILED');
       throw e;
     });
   }
-  function faceIdOff() { A.ls('faceid', null); return A.call({ a: 'wa.off' }).then(null, function () {}); }
+  function faceIdOff() { A.ls('faceid', null); A.ls('fidnext', null); return A.call({ a: 'wa.off' }).then(null, function () {}); }
   function faceIdUnlock() {
     var tok = A.ls('token');
     return A.call({ a: 'wa.challenge', token: tok }, { noAuth: true }).then(function (c) {
@@ -1107,11 +1122,61 @@
       throw e;
     }).then(function (j) {
       if (j.offline) return j;
-      A.ls('me', j.me); A.setSession(j.s, j.exp, j.keep); return j;
+      A.ls('me', j.me); A.setSession(j.s, j.exp, j.keep); if (j.next && j.next.c) A.ls('fidnext', j.next); return j;
+    });
+  }
+  /* v8: quick Face ID. After each unlock the office hands this phone its next one-time check. Opening the app starts
+     Face ID with it at once (no wait for the office first). When Face ID passes on the phone, the saved copy shows right
+     away while one trip to the office checks the answer (same checks as before) and brings the latest data back. */
+  function fidNext() { var n = A.ls('fidnext'); return n && n.c && n.credId && n.exp > Date.now() + 60000 ? n : null; }
+  function fidSigned(j) { A.ls('me', j.me); A.setSession(j.s, j.exp, j.keep); if (j.next && j.next.c) A.ls('fidnext', j.next); S.me = j.me; }
+  function fastUnlock(pay) {
+    pay.sync = 1; pay.dd = needDd() ? 1 : 0;
+    var dd = pay.dd; S.lastTry = Date.now();
+    var p = A.call(pay, { noAuth: true, noRetry: true }).then(function (j) { fidSigned(j); return j; });
+    S.fidP = p; A.setPending(p);
+    return p.then(function (j) {
+      if (S.fidP === p) S.fidP = null;
+      if (j.sync && j.sync.ok) { syncDone(j.sync, dd); return; }
+      return refresh(true);
+    }, function (e) {
+      if (S.fidP !== p) return;
+      S.fidP = null; fidFail(e, pay);
+    });
+  }
+  function fidFail(e, pay) {
+    var c = e && e.code;
+    if (c === 'OFFLINE' || c === 'TIMEOUT' || c === 'NO_ADDON') {      // no connection: keep the saved copy (like Face ID offline) and send the answer later
+      S.fidPay = { a: 'wa.fast', token: pay.token, credId: pay.credId, cdj: pay.cdj, ad: pay.ad, sig: pay.sig };
+      S.netFails = 2; S.offline = true; offlineBar(); renderAll(); reconnectSoon(); return;
+    }
+    if (c === 'REVOKED') { A.forget(); showPair(MSG.REVOKED); return; }
+    if (c === 'NO_FACE_ID') { A.ls('faceid', null); A.ls('fidnext', null); showLock('Face ID is off for this phone. Use your PIN.'); return; }
+    if (c === 'EXPIRED') { showLock('', true); return; }        // the saved check was already used: Face ID again, the v6 way
+    showLock('Face ID didn’t work this time. Use your PIN.');
+  }
+  function lockFaceIdFast(n, auto) {
+    var f = A.ls('faceid'), btn = $('#lock-faceid'), tok = A.ls('token');
+    lockBusy = true; if (btn) btn.disabled = true; $('#lock-err').textContent = '';
+    var g;
+    try {
+      g = navigator.credentials.get({ publicKey: { challenge: b64uBytes(n.c), rpId: n.rpId || location.hostname, allowCredentials: [{ type: 'public-key', id: b64uBytes(n.credId || f.id), transports: ['internal'] }], userVerification: 'required', timeout: 60000 } });
+    } catch (e0) { g = Promise.reject(e0); }
+    g.then(function (as) {
+      lockBusy = false; if (btn) btn.disabled = false;
+      A.ls('fidnext', null);                                     // used: never sent twice
+      var pay = { a: 'wa.fast', token: tok, credId: bytesB64u(as.rawId), cdj: bytesB64u(as.response.clientDataJSON), ad: bytesB64u(as.response.authenticatorData), sig: bytesB64u(as.response.signature) };
+      S.offline = false; S.me = A.ls('me');
+      enterMain(!S.loadedOnce, pay);
+    }, function (e) {
+      lockBusy = false; if (btn) btn.disabled = false;
+      if (auto && e && e.name === 'NotAllowedError') { $('#lock-err').textContent = ''; return; }   // iPhone wants a tap first: the Face ID button is ready
+      $('#lock-err').textContent = e && e.name === 'NotAllowedError' ? '' : 'Face ID didn’t work this time. Use your PIN.';
     });
   }
   function lockFaceId(auto) {
     var f = A.ls('faceid'), btn = $('#lock-faceid'); if (!f || !f.on || lockBusy) return;
+    var n = fidNext(); if (n && A.ls('token') && A.url()) { lockFaceIdFast(n, auto); return; }   // v8
     lockBusy = true; if (btn) btn.disabled = true; $('#lock-err').textContent = '';
     faceIdUnlock().then(function (j) {
       lockBusy = false; if (btn) btn.disabled = false;
@@ -1470,14 +1535,16 @@
         '<button type="button" class="btn primary block" id="ad-go">Make a pairing code</button><div id="ad-out"></div>';
       $('#ad-go').addEventListener('click', function () {
         var b = $('#ad-go'); b.disabled = true;
-        A.call({ a: 'admin.code', emp: $('#ad-emp').value, admin: $('#ad-admin').checked }).then(function (r) {
+        A.call({ a: 'admin.code', emp: $('#ad-emp').value, admin: $('#ad-admin').checked, short: 1 }).then(function (r) {
           b.disabled = false;
-          var link = location.origin + location.pathname + '#c=' + encodeURIComponent(r.code.replace('-', '')) + '&u=' + encodeURIComponent(A.url());
-          $('#ad-out').innerHTML = '<div class="card" style="text-align:center"><div class="muted">Code for ' + esc(r.name) + '</div><div class="code-big">' + esc(r.code) + '</div><div class="muted" style="font-size:13px">Works once, for ' + r.minutes + ' minutes.</div>' +
-            '<button type="button" class="btn block" id="ad-share" style="margin-top:10px">Share pairing link</button></div><p class="muted" style="font-size:13px;margin:0">Send the link to their phone (text or email). They open it in Safari, create a PIN, then add it to the Home Screen.</p>';
+          var short = !!r.short && !!C.OFFICE_URL;                  // v8: a short code needs the office link built into the app
+          var link = location.origin + location.pathname + (short ? '' : '#c=' + encodeURIComponent(r.code.replace('-', '')) + '&u=' + encodeURIComponent(A.url()));
+          var how = short ? 'Open ' + link + ' on your iPhone in Safari, tap Share, then Add to Home Screen. Open Office Hub from your Home Screen and enter this code: ' + r.code + '. It works once, for 24 hours.' : 'Your Office Hub phone code: ' + r.code;
+          $('#ad-out').innerHTML = '<div class="card" style="text-align:center"><div class="muted">Code for ' + esc(r.name) + '</div><div class="code-big">' + esc(r.code) + '</div><div class="muted" style="font-size:13px">Works once, for ' + (r.hours ? r.hours + ' hours' : r.minutes + ' minutes') + '.</div>' +
+            '<button type="button" class="btn block" id="ad-share" style="margin-top:10px">' + (short ? 'Share app link and code' : 'Share pairing link') + '</button></div><p class="muted" style="font-size:13px;margin:0">' + (short ? 'Send them the app link and this code. They add the app to the Home Screen, open it, and type the code.' : 'Send the link to their phone (text or email). They open it in Safari, create a PIN, then add it to the Home Screen.') + '</p>';
           $('#ad-share').addEventListener('click', function () {
-            if (navigator.share) navigator.share({ title: 'Office Hub', text: 'Your Office Hub phone code: ' + r.code, url: link }).catch(function () {});
-            else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied.'); });
+            if (navigator.share) navigator.share({ title: 'Office Hub', text: how, url: link }).catch(function () {});
+            else if (navigator.clipboard) navigator.clipboard.writeText(short ? how : link).then(function () { toast(short ? 'Copied.' : 'Link copied.'); });
           });
         }, function (e) { b.disabled = false; toast(msg(e), true); });
       });
@@ -1584,7 +1651,11 @@
     $('#pair-next').addEventListener('click', pairNext);
     $('#pair-form').addEventListener('submit', function (e) { e.preventDefault(); pairNext(); });
     $('#pair-back').addEventListener('click', function () { $('#pair-step-code').hidden = false; $('#pair-step-pin').hidden = true; pairReset(); });
-    $('#pair-code').addEventListener('input', function () { var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8); this.value = v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v; });
+    $('#pair-code').addEventListener('input', function () {   // v8: 482-913 (6 digits); older ABCD-2345 codes still work
+      var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+      this.value = /^\d*$/.test(v) && v.length <= 6 ? (v.length > 3 ? v.slice(0, 3) + '-' + v.slice(3) : v) : (v.length > 4 ? v.slice(0, 4) + '-' + v.slice(4) : v);
+    });
+    $('#pair-letters').addEventListener('click', function () { var i = $('#pair-code'); i.setAttribute('inputmode', 'text'); i.placeholder = 'XXXX-XXXX'; i.focus(); });
     $('#lock-faceid').addEventListener('click', function () { lockFaceId(false); });
     $('#lock-forgot').addEventListener('click', function () {
       openSheet('Forgot PIN?', '<p class="muted" style="margin:0">Ask the office for a new pairing code, then sign out here and pair again with a new PIN.</p><button type="button" class="btn warn block" id="fg-go">Sign out of this phone</button><button type="button" class="btn block" data-close-sheet>Back</button>');

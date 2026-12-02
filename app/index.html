@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png?v=1">
 <link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png?v=1">
-<link rel="stylesheet" href="css/app.css?v=6.0">
+<link rel="stylesheet" href="css/app.css?v=8.0">
 <style>
   /* Loading screen: same as Office Hub (seal + ring) */
   #app-loader { position: fixed; inset: 0; z-index: 4000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -41,12 +41,14 @@
     <img class="auth-icon" src="img/apple-touch-icon.png?v=1" width="76" height="76" alt="">
     <h1 class="auth-title">Office Hub</h1>
     <p class="muted">Office Hub, District Day and Time Off in one place.</p>
+    <div class="hint" id="pair-home-hint" style="text-align:left;margin:0 0 14px" hidden><span>📲</span><span>First add Office Hub to your Home Screen: tap <b>Share</b>, then <b>Add to Home Screen</b>. Then open Office Hub from your Home Screen and enter your code there.</span></div>
     <form id="pair-form" autocomplete="off" novalidate>
       <div id="pair-step-code">
         <label class="field-label" for="pair-code">Pairing code from the office</label>
-        <input id="pair-code" class="code-input" inputmode="text" autocapitalize="characters" autocomplete="one-time-code" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX">
+        <input id="pair-code" class="code-input" inputmode="numeric" autocapitalize="characters" autocomplete="one-time-code" spellcheck="false" maxlength="9" placeholder="123-456">
         <details class="office-link" id="pair-url-wrap">
-          <summary>Office link</summary>
+          <summary>Other ways to set up</summary>
+          <button type="button" class="btn ghost small" id="pair-letters">My code has letters</button>
           <label class="field-label" for="pair-url">Office Hub web app link (ends in /exec)</label>
           <input id="pair-url" type="url" inputmode="url" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec">
         </details>
@@ -60,7 +62,7 @@
       </div>
       <p class="form-error" id="pair-err" role="alert"></p>
     </form>
-    <p class="fine">Ask the office for a code. It works once and expires after 15 minutes. You choose your own PIN; it unlocks the app on this phone only.</p>
+    <p class="fine">Ask the office for a pairing code (like 482-913). It works once and expires after 24 hours. You choose your own PIN; it unlocks the app on this phone only.</p>
   </div>
 </section>
 
@@ -117,8 +119,8 @@
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/config.js?v=6.0"></script>
-<script src="js/api.js?v=6.0"></script>
-<script src="js/app.js?v=6.0"></script>
+<script src="js/config.js?v=8.0"></script>
+<script src="js/api.js?v=8.0"></script>
+<script src="js/app.js?v=8.0"></script>
 </body>
 </html>

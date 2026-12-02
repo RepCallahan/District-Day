@@ -24,6 +24,11 @@
   function err(code, extra) { var e = new Error(code); e.code = code; if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; }); return e; }
 
   var session = null;
+  var pend = null;   // v8: a Face ID unlock that the office is still checking (requests wait for it instead of failing)
+  function setPending(p) {
+    pend = p || null;
+    if (p) p.then(function () { if (pend === p) pend = null; }, function () { if (pend === p) pend = null; });
+  }
   /* v5: staff sessions are kept on the phone (default 30 days, set by the office); admin sessions last until the app is closed. */
   function setSession(s, exp, keep) {
     session = s ? { s: s, exp: exp, keep: !!keep } : null;
@@ -53,6 +58,13 @@
     if (!target) return Promise.reject(err('NO_URL'));
     if (!opts.noAuth) {
       var s = getSession();
+      if (!s && pend) {
+        var pw = pend;
+        return pw.then(function () { return call1(payload, opts); }, function (e) {
+          if (e && (e.code === 'OFFLINE' || e.code === 'TIMEOUT')) throw err(e.code);
+          return call1(payload, opts);
+        });
+      }
       if (!s) return Promise.reject(err('LOCKED'));
       payload.s = s.s;
     }
@@ -99,13 +111,13 @@
   }
 
   function forget() {
-    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq', 'push', 'push.key', 'faceid', 'v5', 'welcomed'].forEach(function (k) { ls(k, null); });
+    ['token', 'me', 'pinlocal', 'cache.hub', 'cache.feed', 'cache.to', 'cache.days', 'routes', 'tab', 'day', 'arrivals', 'arrq', 'push', 'push.key', 'faceid', 'fidnext', 'v5', 'welcomed'].forEach(function (k) { ls(k, null); });
     setSession(null);
   }
 
   root.OHPApi = {
     ls: ls, url: url, isUrl: isUrl, cleanUrl: cleanUrl, call: call, err: err,
-    setSession: setSession, getSession: getSession, rememberPin: rememberPin, checkPinOffline: checkPinOffline, forget: forget,
+    setSession: setSession, getSession: getSession, setPending: setPending, rememberPin: rememberPin, checkPinOffline: checkPinOffline, forget: forget,
     pair: function (u, code, pin, label) {
       return call({ a: 'pair', code: code, pin: pin, label: label }, { url: u, noAuth: true }).then(function (j) {
         ls('url', cleanUrl(u)); ls('token', j.token); ls('me', j.me); ls('welcomed', null); setSession(j.s, j.exp, j.keep);
@@ -115,6 +127,7 @@
     unlock: function (pin) {
       return call({ a: 'unlock', token: ls('token'), pin: pin }, { noAuth: true }).then(function (j) {
         ls('me', j.me); setSession(j.s, j.exp, j.keep);
+        if (j.next && j.next.c) ls('fidnext', j.next);   // v8: the next Face ID check, kept for a quick unlock
         return rememberPin(pin).then(function () { return j; });
       });
     }
