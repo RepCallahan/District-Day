@@ -363,3 +363,8 @@ body.doc-open { overflow: hidden; }
 .cal-dot.k-dd { background: #fff; border: 2px solid #1b365d; border-radius: 2px; }
 .cal-dot.k-closed, .cal-dot.k-ptoa, .cal-dot.k-hol { background: #9ca3af; }
 .cal-dot.k-part { background: #e8eef6; border: 1.5px solid #1b365d; }
+
+/* v13: no double-tap zoom. touch-action: manipulation turns off double-tap zoom and keeps normal scrolling.
+   Pinch zoom is off through the viewport (maximum-scale=1). The signature pad (touch-action: none) and the map keep their own touch-action. */
+html, body { touch-action: manipulation; }
+a, button, label, summary, input, select, textarea, [role="button"], [data-act], .tab, .btn, .chip, .key, .day-pill, .cal-cell, .row, .link-btn, .icon-btn { touch-action: manipulation; }

@@ -1009,7 +1009,8 @@
           '<label class="chk"><input type="checkbox" id="an-push"' + (isEdit ? '' : ' checked') + '><span>Phone notification <span class="opt">(Office Hub app)</span></span></label>' +
           '<div class="push-sub" style="margin-top:6px">Options</div>' +
           '<label class="chk"><input type="checkbox" id="an-ack"><span>Require acknowledgment <span class="opt">(staff tap “I’ve read this”)</span></span></label>' +
-          '<label class="chk"><input type="checkbox" id="an-pin"><span>Pin to the top <span class="opt">(replaces any other pinned one)</span></span></label></div>'
+          '<label class="chk"><input type="checkbox" id="an-pin"><span>Pin to the top <span class="opt">(replaces any other pinned one)</span></span></label>' +
+          '<label class="chk"><input type="checkbox" id="an-urgent"><span>Urgent <span class="opt">(phone notification marked URGENT; off unless ticked)</span></span></label></div>'
         : '<label class="chk"><input type="checkbox" id="an-notify" checked><span>Notify office <span class="opt">(sends the usual announcement email)</span></span></label>') +
       '<p class="form-error" id="an-err" role="alert"></p><button type="submit" class="btn primary block">Review</button>' +
       (isEdit ? '<button type="button" class="btn warn block" id="an-del">Delete announcement</button>' : '') + '</form>';
@@ -1018,6 +1019,7 @@
     $('#an-title').value = v.title || ''; $('#an-msg').value = v.message || ''; $('#an-url').value = v.url || '';
     if ($('#an-date')) { $('#an-date').value = v.date || ''; $('#an-time').value = v.time || ''; if (v.date) $('#an-sched').open = true; }
     if ($('#an-email')) { $('#an-email').checked = !!v.email; $('#an-push').checked = !!v.push; $('#an-ack').checked = !!v.ack; $('#an-pin').checked = !!v.pin; }
+    if ($('#an-urgent')) $('#an-urgent').checked = !!v.urgent;
     if ($('#an-notify')) $('#an-notify').checked = v.notify !== false;
   }
   function annWire(editId) {
@@ -1031,13 +1033,13 @@
     if (editId && !a) return;
     annCid = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, 'a').padEnd(8, 'a');
     openSheet(a ? 'Edit announcement' : 'Post announcement', annFormHtml(a));
-    if (a) annFill({ title: a.title, message: a.message, url: a.url, email: false, push: false, ack: a.ackReq, pin: a.pinned });
+    if (a) annFill({ title: a.title, message: a.message, url: a.url, email: false, push: false, ack: a.ackReq, pin: a.pinned, urgent: !!a.urgent });
     annWire(editId);
   }
   function reviewAnnounce(editId) {
     var isEdit = !!editId, a = isEdit ? findAnn(editId) : null, v5 = !!$('#an-email');
     var v = { title: $('#an-title').value.trim(), message: $('#an-msg').value.trim(), url: $('#an-url').value.trim(), date: $('#an-date') ? $('#an-date').value : '', time: $('#an-time') ? $('#an-time').value : '' };
-    if (v5) { v.email = $('#an-email').checked; v.push = $('#an-push').checked; v.ack = $('#an-ack').checked; v.pin = $('#an-pin').checked; }
+    if (v5) { v.email = $('#an-email').checked; v.push = $('#an-push').checked; v.ack = $('#an-ack').checked; v.pin = $('#an-pin').checked; v.urgent = !!($('#an-urgent') && $('#an-urgent').checked); }
     else v.notify = $('#an-notify').checked;
     var err = $('#an-err');
     if (!v.title) { err.textContent = MSG.NEED_TITLE; return; }
@@ -1063,7 +1065,7 @@
     $('#an-go').addEventListener('click', function () {
       var req = { a: isEdit ? 'ann.edit' : 'ann.post', title: v.title, message: v.message, url: v.url, cid: annCid };
       if (isEdit) req.id = editId; else { req.date = v.date; req.time = v.time; }
-      if (v5) { req.email = v.email; req.push = v.push; req.ack = v.ack; req.pin = v.pin; req.notify = v.email; } else req.notify = v.notify;
+      if (v5) { req.email = v.email; req.push = v.push; req.ack = v.ack; req.pin = v.pin; req.notify = v.email; req.urgent = !!v.urgent; } else req.notify = v.notify;
       closeSheet();                                            // v6: shows right away, saves in the background
       annLocal(req, isEdit, !!when);
       toast(isEdit ? 'Changes saved.' : when ? 'Announcement scheduled.' : 'Announcement posted.');
