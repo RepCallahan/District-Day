@@ -216,7 +216,12 @@
     if (j.v5) { S.v5 = j.v5; A.ls('v5', j.v5); if (!j.v5.faceId && (A.ls('faceid') || {}).on) { A.ls('faceid', null); A.ls('fidnext', null); } }
     if (j.badge != null) appBadge(+j.badge || 0);
     if (j.to) { S.to = j.to; A.ls('cache.to', j.to); S.toErr = null; }
-    if (j.feed) { S.feed = j.feed; A.ls('cache.feed', j.feed); }
+    if (j.feed) { S.feed = j.feed; A.ls('cache.feed', j.feed);
+      if (j.feed.ok !== false && Array.isArray(j.feed.days) && S.days) {   // v12: drop saved copies of District Days that were deleted
+        var liveD = {}; j.feed.days.forEach(function (d) { liveD[d.id] = 1; liveD[d.date] = 1; });
+        var chD = false; Object.keys(S.days).forEach(function (k) { if (!liveD[k]) { delete S.days[k]; chD = true; } });
+        if (chD) A.ls('cache.days', S.days);
+      } }
     if (j.ddConnected === true) { S.ddConnected = true; if (S.ddErr === 'DD_NOT_CONNECTED') S.ddErr = null; }
     else if (j.ddConnected === false) { S.ddConnected = false; S.ddErr = 'DD_NOT_CONNECTED'; }
     if (j.ddError) S.ddErr = j.ddError;
@@ -256,7 +261,7 @@
   function enterMain(withLoader, fastPay) {
     S.me = S.me || A.ls('me');
     S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
-    S.tab = A.ls('tab') || 'hub';
+    S.tab = A.ls('tab') || 'hub'; if (['hub', 'cal', 'off', 'day', 'set'].indexOf(S.tab) < 0) S.tab = 'hub';
     show('scr-main'); setTab(S.tab, true);
     offlineBar();
     renderAll();
@@ -428,6 +433,8 @@
     $$('.tab').forEach(function (b) { b.classList.toggle('is-active', b.dataset.tab === t); });
     $$('.tab-page').forEach(function (p) { p.hidden = p.dataset.page !== t; });
     if (!quiet) window.scrollTo(0, 0);
+    if (t === 'set') openSettings();   // v12
+    if (t === 'cal') renderCal();      // v12
     if (t === 'day') {
       renderDay();
       if (!quiet && S.stDd === 0 && A.getSession() && !S.offline) setTimeout(function () { refresh(false); }, 30);   // v6: District Day is fetched only when needed
@@ -439,7 +446,7 @@
       }
     }
   }
-  function renderAll() { renderHub(); renderDay(); renderOff(); }
+  function renderAll() { renderHub(); renderDay(); renderOff(); if (S.tab === 'cal') renderCal(); if (S.tab === 'set') { try { openSettings(); } catch (eS) {} } }   // v12
   function gearBtn() { return '<button type="button" class="icon-btn" data-act="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>'; }
 
   /* ---------- Office Hub tab ---------- */
@@ -455,7 +462,7 @@
   function renderHub() {
     var el = $('#page-hub'), h = S.hub || {}, me = S.me || h.me || {};
     if (h.me) { if (h.me.avatar && !me.avatar) me.avatar = h.me.avatar; if (h.me.initials) me.initials = h.me.initials; S.me = me; }
-    var html = '<div class="page-head"><div class="greet-row">' + avatarHtml(me, 'avatar-lg') + '<div><h1>Office Hub</h1><p class="page-sub">' + esc(greet() + (me.name ? ', ' + firstName(me.name) : '')) + ' · ' + esc(fShort(today())) + '</p></div></div>' + gearBtn() + '</div>';
+    var html = '<div class="page-head"><div class="greet-row">' + avatarHtml(me, 'avatar-lg') + '<div><h1>Overview</h1><p class="page-sub">' + esc(greet() + (me.name ? ', ' + firstName(me.name) : '')) + ' · ' + esc(fShort(today())) + '</p></div></div>' + gearBtn() + '</div>';
     if (!standalone()) html += '<div class="hint"><span>📲</span><span>Add Office Hub to your Home Screen: tap <b>Share</b>, then <b>Add to Home Screen</b>. It opens full screen like an app.</span></div>';
     var who = h.whoToday || [];
     html += '<div class="card"><div class="card-head"><h2>Today</h2><span class="muted" style="font-size:12.5px">' + esc(fShort(today())) + '</span></div>' +
@@ -739,6 +746,25 @@
       (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') +
       '</div><div class="row-side"><span class="badge ' + s[0] + '">' + esc(s[1]) + '</span></div></li>';
   }
+  /* v11: admin-only time off policies. The office script (Phone Addon v12) leaves them out of a staff member's list and rejects them
+     server-side; this filter also hides any that arrive marked adminOnly. Older scripts send no adminOnly, so nothing changes until then. */
+  function phoneIsAdmin() { var to = S.to || {}; return !!(to.canDecide || (S.me && S.me.admin)); }
+  function reqPolsOf(to) { return ((to && to.policies) || []).filter(function (p) { return !(p && p.adminOnly) || phoneIsAdmin(); }); }
+  /* v12: read-only work schedule with hours per weekday (from Phone Addon v13) */
+  var PH_WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function schedPlanText(p, hours) {
+    var days = Array.isArray(p.days) && p.days.length ? p.days : [1, 2, 3, 4, 5], times = p.times || {};
+    var dl = days.join(',') === '1,2,3,4,5' ? 'Mon – Fri' : days.map(function (x) { return PH_WD[x]; }).join(', ');
+    var parts = [];
+    days.forEach(function (d) { var w = times[String(d)]; if (w && w.from && w.to) parts.push(PH_WD[d] + ' ' + fHM(w.from) + ' – ' + fHM(w.to)); });
+    return dl + ' · ' + num(hours || 8) + ' hrs/day' + (parts.length ? ' · ' + parts.join(', ') + ' in office' : '');
+  }
+  function schedCardHtml(to) {
+    var sc = to && to.schedule; if (!sc) return '';
+    var h = '<div class="card sched-card"><div class="card-head"><h2>Your work schedule</h2></div><p class="sched-line">' + esc(schedPlanText(sc, sc.hours)) + '</p>';
+    if (sc.next && sc.next.from) h += '<p class="sched-line"><b>Starting ' + esc(fShort(sc.next.from)) + ':</b> ' + esc(schedPlanText(sc.next, sc.next.hours)) + '</p>';
+    return h + '</div>';
+  }
   function balCard(p) {
     var b = p.balance || {};
     if (b.none || p.limit == null) return '<div class="bal"><div class="n">' + esc(num(b.used || 0)) + '<small> used</small></div><div class="l">' + esc(p.name) + '</div><div class="s">No limit' + (b.pend ? ' · ' + esc(dy(b.pend)) + ' pending' : '') + '</div></div>';
@@ -748,7 +774,7 @@
   function renderOff() {
     var el = $('#page-off'); if (!el) return;
     var to = S.to;
-    var html = '<div class="page-head"><div><h1>Time Off</h1><p class="page-sub">' + esc(to && to.approvers && to.approvers.length ? 'Approved by ' + to.approvers.join(', ') : 'Your requests and balances') + '</p></div>' + gearBtn() + '</div>';
+    var html = '<div class="page-head"><div><h1>Time Off</h1><p class="page-sub">' + esc(to && to.approvers && to.approvers.length ? 'Approved by ' + to.approvers.join(', ') : 'Your requests and balances') + '</p></div>' + gearBtn() + '</div>' + schedCardHtml(to);
     if (!to) { el.innerHTML = html + '<div class="card"><p class="empty">' + esc(S.toErr ? msg({ code: S.toErr }) : S.offline ? 'No saved copy on this phone yet.' : 'Loading…') + '</p></div>'; return; }
     if (to.ready === false && !(to.policies || []).length) { el.innerHTML = html + '<div class="card"><p class="empty">' + esc(MSG.NO_TIMEOFF) + '</p></div>'; return; }
     if (!to.ready) { el.innerHTML = html + '<div class="card"><p class="empty">This phone isn’t linked to a staff member. Ask the office for a new pairing code.</p></div>'; return; }
@@ -756,7 +782,7 @@
     if (to.canOverride) html += '<button type="button" class="btn block" data-act="override-req"' + (S.offline ? ' disabled' : '') + '>Add time off for staff</button>';
     if (to.canDecide) html += pendingCard(to.pending || []);
     setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length);
-    var pols = to.policies || [];
+    var pols = reqPolsOf(to);
     if (pols.length) html += '<div class="bal-grid">' + pols.map(balCard).join('') + '</div>';
     var t = today(), reqs = to.requests || [];
     var open = reqs.filter(function (r) { return (r.status === 'pending' || r.status === 'approved') && r.end >= t; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
@@ -776,9 +802,123 @@
     (to.closedDays || []).forEach(function (d) { closed[d] = 1; });
     if (!start || !end || end < start) return 0;
     var n = 0, d = start, guard = 0;
-    while (d <= end && guard++ < 400) { if (sc.days.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }
+    while (d <= end && guard++ < 400) { var dd = sc.next && sc.next.from && d >= sc.next.from && Array.isArray(sc.next.days) ? sc.next.days : sc.days; if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }   // v12
     return n;
   }
+  /* v12: hours per weekday. Same rules as the Trello Office Hub v28 / Phone Addon v13:
+     full days count that day's scheduled office hours; custom hours count only the part inside them. */
+  function tm12(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : 0; }
+  function planAt12(sc, d) { return sc.next && sc.next.from && d >= sc.next.from && Array.isArray(sc.next.days) ? sc.next : sc; }
+  function winAt12(sc, d) { var p = planAt12(sc, d), w = (p.times || {})[String(pd(d).getDay())]; return w && w.from && w.to && tm12(w.to) > tm12(w.from) ? w : null; }
+  function schedHours12(sc, start, end, custom, from, to) {
+    var to_ = S.to || {}, closed = {}; (to_.closedDays || []).forEach(function (x) { closed[x] = 1; });
+    var full = +sc.hours > 0 ? +sc.hours : 8, sum = 0, d = start, g = 0;
+    if (!start || !end || end < start) return 0;
+    while (d <= end && g++ < 400) {
+      var dd = planAt12(sc, d).days || [1, 2, 3, 4, 5];
+      if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) {
+        var w = winAt12(sc, d);
+        if (!custom) sum += w ? (tm12(w.to) - tm12(w.from)) / 60 : full;
+        else { var f = tm12(from), t = tm12(to); if (w) { f = Math.max(f, tm12(w.from)); t = Math.min(t, tm12(w.to)); } sum += Math.max(0, t - f) / 60; }
+      }
+      d = addDays(d, 1);
+    }
+    return sum;
+  }
+  function wdCount12(sc, start, end) {
+    var to_ = S.to || {}, closed = {}; (to_.closedDays || []).forEach(function (x) { closed[x] = 1; });
+    if (!start || !end || end < start) return 0;
+    var n = 0, d = start, g = 0;
+    while (d <= end && g++ < 400) { var dd = planAt12(sc, d).days || [1, 2, 3, 4, 5]; if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }
+    return n;
+  }
+  function outsideSched12(sc, d, from, to) { var w = winAt12(sc, d); return !!w && (tm12(from) < tm12(w.from) || tm12(to) > tm12(w.to)); }
+
+  /* ---------- v12: Calendar tab (read-only month view) ---------- */
+  var CALS = { m: null, sel: null };
+  var CAL_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function calData() { return (S.to && S.to.calendar) || null; }
+  function calMonthShift(ym, n) { var y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + ('0' + (m + 1)).slice(-2); }
+  function calEnd(x) { return x.end && x.end > x.date ? x.end : x.date; }
+  function calStaffPlan(p, d) {
+    var sc = p.schedule || {};
+    if (p.start && d < p.start) return null;   // before their First day
+    var plan = sc.next && sc.next.from && d >= sc.next.from && Array.isArray(sc.next.days) ? sc.next : sc;
+    var days = Array.isArray(plan.days) && plan.days.length ? plan.days : [1, 2, 3, 4, 5];
+    var wd = pd(d).getDay();
+    if (days.indexOf(wd) < 0) return null;
+    var w = (plan.times || {})[String(wd)];
+    return { win: w && w.from && w.to ? w : null };
+  }
+  function calDayItems(C, d) {
+    var items = [], wd = pd(d).getDay(), we = wd === 0 || wd === 6, closed = false;
+    (C.holidays || []).forEach(function (h) {
+      if (h.date <= d && calEnd(h) >= d) {
+        var k = h.ptoa ? 'ptoa' : h.closed ? 'closed' : 'hol';
+        if (h.closed) closed = true;
+        items.push({ k: k, chip: h.ptoa ? 'PTOA' : h.closed ? 'Closed' : 'Holiday', tiny: h.ptoa ? 'PTOA' : h.closed ? 'Closed' : 'Holiday', title: h.name || (h.closed ? 'Office closed' : 'Holiday'),
+          sub: h.ptoa ? 'PTOA: office closed, paid full day' : h.closed ? 'Office closed' : 'Holiday, the office is open' });
+      }
+    });
+    (C.districtDays || []).forEach(function (x) {
+      if (x.date <= d && calEnd(x) >= d) items.push({ k: 'dd', chip: 'District Day', tiny: 'DD', title: x.name && x.name !== 'District Day' ? 'District Day · ' + x.name : 'District Day', sub: x.note || 'Planned in Office Hub' });
+    });
+    (C.off || []).forEach(function (r) {
+      if (!(r.start <= d && r.end >= d)) return;
+      var hrs = r.mode === 'custom' ? fHM(r.from) + ' – ' + fHM(r.to) : '';
+      items.push({ k: r.adminOnly ? 'na' : 'k-' + (r.key || 'other'), chip: firstName(r.name) + (hrs ? ' ' + fHM(r.from) : ''), tiny: initials12(r.name) + (hrs ? ' ' + hm12(r.from) : ''),
+        title: r.name + ' · ' + r.polName, sub: hrs ? 'Out ' + hrs : 'Out all day' });
+    });
+    if (!we && !closed) (C.staff || []).forEach(function (p) {
+      var pl = calStaffPlan(p, d);
+      if (pl && pl.win) {
+        var out = (C.off || []).some(function (r) { return r.emp === p.id && r.start <= d && r.end >= d && r.mode !== 'custom'; });
+        if (!out) items.push({ k: 'part', chip: firstName(p.name) + ' ' + fHM(pl.win.from) + '–' + fHM(pl.win.to), tiny: initials12(p.name) + ' ' + hm12(pl.win.from) + '–' + hm12(pl.win.to), title: p.name + ' · in office ' + fHM(pl.win.from) + ' – ' + fHM(pl.win.to) + ' only', sub: 'Scheduled hours in this office' });
+      }
+    });
+    return items;
+  }
+  function initials12(n) { var p = String(n || '').replace(/^(Rep\.|Sen\.)\s+/i, '').split(/\s+/).filter(Boolean); return p.map(function (x) { return x.charAt(0).toUpperCase(); }).join('').slice(0, 3) || '?'; }
+  function hm12(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); if (!m) return ''; var h = +m[1] % 12 || 12; return h + (+m[2] ? ':' + m[2] : ''); }
+  function calCls(k) { return 'k-' + String(k).replace(/^k-/, ''); }
+  function renderCal() {
+    var el = $('#page-cal'); if (!el) return;
+    var C = calData(), t = today();
+    if (!CALS.m) CALS.m = t.slice(0, 7);
+    if (!CALS.sel) CALS.sel = t;
+    var ym = CALS.m, first = ym + '-01', y = +ym.slice(0, 4), mo = +ym.slice(5, 7);
+    var html = '<div class="page-head"><div><h1>Calendar</h1><p class="page-sub">Who is off, District Days, holidays and office closed days · read-only</p></div>' + gearBtn() + '</div>';
+    html += '<div class="cal-nav"><h2>' + CAL_MON[mo - 1] + ' ' + y + '</h2><div class="cal-btns">' +
+      '<button type="button" class="icon-btn" data-act="cal-prev" aria-label="Previous month">‹</button>' +
+      '<button type="button" class="btn small" data-act="cal-today">Today</button>' +
+      '<button type="button" class="icon-btn" data-act="cal-next" aria-label="Next month">›</button></div></div>';
+    if (!C) {
+      html += '<div class="card"><p class="empty">' + esc(S.offline ? 'No saved copy on this phone yet.' : 'The Calendar needs the office script update (Phone Addon v13).') + '</p></div>';
+      el.innerHTML = html; return;
+    }
+    var startDow = pd(first).getDay(), gridStart = addDays(first, -startDow), dim = new Date(y, mo, 0).getDate();
+    var weeks = Math.ceil((startDow + dim) / 7);
+    html += '<div class="card"><div class="cal-grid">' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (x) { return '<div class="cal-dow">' + x.toUpperCase() + '</div>'; }).join('');
+    for (var i = 0; i < weeks * 7; i++) {
+      var d = addDays(gridStart, i), other = d.slice(0, 7) !== ym, wd = pd(d).getDay();
+      var items = calDayItems(C, d), closed = items.some(function (x) { return x.k === 'closed' || x.k === 'ptoa'; });
+      var cls = 'cal-cell' + (other ? ' other' : '') + (!other && (wd === 0 || wd === 6) ? ' we' : '') + (closed ? ' closed' : '') + (d === t ? ' today' : '') + (d === CALS.sel ? ' is-sel' : '');
+      html += '<button type="button" class="' + cls + '" data-act="cal-day" data-day="' + d + '" aria-label="' + esc(fShort(d)) + '"><span class="cal-num">' + (+d.slice(8, 10)) + '</span>' +
+        (items.length ? '<span class="cal-dots">' + items.slice(0, 4).map(function (x) { return '<i class="cal-dot ' + calCls(x.k) + '"></i>'; }).join('') + '</span>' : '') +
+        (items.length > 4 ? '<span class="cal-more">+' + (items.length - 4) + '</span>' : '') + '</button>';
+    }
+    html += '</div><div class="cal-legend">' +
+      '<span><i class="cal-chip k-vac"></i>Vacation</span><span><i class="cal-chip k-sick"></i>Sick</span><span><i class="cal-chip k-wfh"></i>Work from home</span><span><i class="cal-chip k-comp"></i>Comp time</span>' +
+      '<span><i class="cal-chip k-na"></i>Not Available (admin)</span><span><i class="cal-chip k-part"></i>In office part of the day</span>' +
+      '<span><i class="cal-chip k-dd"></i>District Day</span><span><i class="cal-chip k-closed"></i>Office closed / PTOA</span><span><i class="cal-chip k-hol"></i>Holiday, workday</span></div></div>';
+    var sel = CALS.sel, sItems = calDayItems(C, sel);
+    html += '<div class="card cal-detail"><div class="card-head"><h2>' + esc(DOWL(sel)) + '</h2></div>' +
+      (sItems.length ? sItems.map(function (x) { return '<div class="cal-line"><i class="cal-chip ' + calCls(x.k) + '"></i><div class="row-main"><div class="row-title">' + esc(x.title) + '</div><div class="row-sub">' + esc(x.sub) + '</div></div></div>'; }).join('')
+        : '<p class="empty">' + (pd(sel).getDay() === 0 || pd(sel).getDay() === 6 ? 'Weekend.' : 'Nothing scheduled. Everyone in.') + '</p>') + '</div>';
+    el.innerHTML = html;
+  }
+  function DOWL(d) { var x = pd(d); return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][x.getDay()] + ', ' + CAL_MON[x.getMonth()] + ' ' + x.getDate() + ', ' + x.getFullYear(); }
+
 
   /* ---------- v2: admin approvals (the server re-checks admin rights on every call) ---------- */
   function setBadge(n) {
@@ -797,7 +937,7 @@
       h += '<div class="warnbox cov-box"><b>Coverage:</b> approving leaves ' + (none[0].min > 1 ? 'fewer than ' + none[0].min + ' staff' : 'nobody') + ' in the office on ' + esc(covDl(none)) + '. Out: ' + esc(Object.keys(who).map(function (n) { return n + ' (' + who[n] + ')'; }).join(', ')) + '. You can still approve.</div>';
     }
     if (part.length) {
-      var pp = {}; part.forEach(function (d) { (d.partial || []).forEach(function (x) { pp[x.name] = x.name + ' out ' + fHM(x.from) + '–' + fHM(x.to) + ' (' + x.pol + ')'; }); });
+      var pp = {}; part.forEach(function (d) { (d.partial || []).forEach(function (x) { pp[x.name] = x.sched ? x.name + ' in office ' + fHM(x.from) + '–' + fHM(x.to) + ' only' + (x.outFrom ? ' (out ' + fHM(x.outFrom) + '–' + fHM(x.outTo) + ', ' + x.pol + ')' : '') + (x.gaps && x.gaps.length ? '; not covered: ' + x.gaps.join(', ') : '') : x.name + ' out ' + fHM(x.from) + '–' + fHM(x.to) + ' (' + x.pol + ')'; }); });   // v12
       var pa = {}; part.forEach(function (d) { (d.away || []).forEach(function (a) { pa[a.name] = a.name + ' (' + a.pol + ')'; }); });
       h += '<div class="warnbox part cov-box"><b>Partial coverage</b> on ' + esc(covDl(part)) + ': ' + esc(Object.keys(pp).map(function (k) { return pp[k]; }).join(', ')) + (Object.keys(pa).length ? '; out all day: ' + esc(Object.keys(pa).map(function (k) { return pa[k]; }).join(', ')) : '') + '.</div>';
     }
@@ -1265,7 +1405,7 @@
   function openSheet(title, html) { $('#sheet-title').textContent = title; $('#sheet-body').innerHTML = html; $('#sheet-wrap').hidden = false; document.body.classList.add('sheet-open'); }
   function closeSheet() { $('#sheet-wrap').hidden = true; $('#sheet-body').innerHTML = ''; document.body.classList.remove('sheet-open'); }
   function openRequest() {
-    var to = S.to || {}, pols = to.policies || [], t = today();
+    var to = S.to || {}, pols = reqPolsOf(to), t = today();
     if (!pols.length) { toast(MSG.NO_TIMEOFF, true); return; }
     var sc = to.schedule || { hours: 8 };
     openSheet('Request time off',
@@ -1291,14 +1431,16 @@
       if (m === 'custom') {
         var a = /^(\d\d):(\d\d)/.exec($('#rq-from').value), b = /^(\d\d):(\d\d)/.exec($('#rq-to').value);
         var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
-        txt = n ? num(hrs) + ' hr on ' + fShort(s) : 'That day isn’t on your schedule.'; warn = !n || hrs <= 0;
-        if (n && hrs > 0) txt += ' (' + dy(hrs / (sc.hours || 8)) + ')';
-      } else { txt = n ? dy(n) + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ', weekends and closed days skipped)' : 'None of those days are on your schedule.'; warn = !n; }
+        var inH = n ? schedHours12(sc, s, s, true, $('#rq-from').value, $('#rq-to').value) : 0;   // v12
+        txt = n ? num(inH) + ' hr on ' + fShort(s) : 'That day isn’t on your schedule.'; warn = !n || hrs <= 0;
+        if (n && hrs > 0) txt += ' (' + dy(inH / (sc.hours || 8)) + ')';
+        if (n && outsideSched12(sc, s, $('#rq-from').value, $('#rq-to').value)) { var w12 = winAt12(sc, s); txt = 'Those hours are outside your office hours that day (' + fHM(w12.from) + ' – ' + fHM(w12.to) + ').'; warn = true; }
+      } else { var fd12 = n ? schedHours12(sc, s, e, false) / (sc.hours || 8) : 0; txt = n ? dy(fd12) + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ', weekends and closed days skipped)' : 'None of those days are on your schedule.'; warn = !n; }
       if (p && p.limit != null && p.balance && !p.balance.none) {
         var left = p.balance.remaining - (p.balance.pend || 0);
         txt += ' · ' + num(left) + ' left';
       }
-      if (p && p.approvals) txt += ' · needs approval'; else if (p) txt += ' · approved right away';
+      if (p && p.approvals && !(p.adminOnly && phoneIsAdmin())) txt += ' · needs approval'; else if (p) txt += ' · approved right away';
       sum.textContent = txt; sum.className = 'summary' + (warn ? ' warn' : '');
     }
     f.addEventListener('change', upd); f.addEventListener('input', upd); upd();
@@ -1315,7 +1457,7 @@
         btn.disabled = false; btn.textContent = 'Send request';
         $('#rq-err').textContent = er.code === 'NOTICE' ? (er.policy || 'This type') + ' needs ' + er.notice + ' day' + (er.notice === 1 ? '' : 's') + ' notice.' :
           er.code === 'MAX_RUN' ? (er.policy || 'This type') + ' can be at most ' + dy(er.maxRun) + ' at a time.' :
-          er.code === 'OVERLAP' ? MSG.OVERLAP + ' (' + fRange(er.start, er.end) + ')' : msg(er);
+          er.code === 'OVERLAP' ? MSG.OVERLAP + ' (' + fRange(er.start, er.end) + ')' : er.code === 'ADMIN_ONLY' ? 'This type is only for admins.' : msg(er);
       });
     });
   }
@@ -1345,14 +1487,18 @@
       $('#ov-times').hidden = m !== 'custom'; $('#ov-end-wrap').hidden = m === 'custom';
       var s = $('#ov-start').value, e = m === 'custom' ? s : $('#ov-end').value;
       if (m === 'full' && s && e < s) { $('#ov-end').value = s; e = s; }
-      var n = workdayCount(s, e), sum = $('#ov-sum'), name = empOf().name, p = pol(), txt, warn = false;
+      var scO0 = empOf().schedule, n = scO0 ? wdCount12(scO0, s, e) : workdayCount(s, e), sum = $('#ov-sum'), name = empOf().name, p = pol(), txt, warn = false;   // v12
+      var scO = empOf().schedule || sc;   // v12: the chosen staff member's schedule (Phone Addon v13), else mine
       if (m === 'custom') {
         var a = /^(\d\d):(\d\d)/.exec($('#ov-from').value), b = /^(\d\d):(\d\d)/.exec($('#ov-to').value);
         var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
-        txt = n ? num(hrs) + ' hr on ' + fShort(s) + ' for ' + name : 'That day isn’t on ' + name + '’s schedule.';
+        var inO = n ? schedHours12(scO, s, s, true, $('#ov-from').value, $('#ov-to').value) : 0;
+        txt = n ? num(inO) + ' hr on ' + fShort(s) + ' for ' + name : 'That day isn’t on ' + name + '’s schedule.';
         warn = !n || hrs <= 0;
+        if (n && outsideSched12(scO, s, $('#ov-from').value, $('#ov-to').value)) { var wO = winAt12(scO, s); txt = 'Those hours are outside ' + name + '’s office hours that day (' + fHM(wO.from) + ' – ' + fHM(wO.to) + ').'; warn = true; }
       } else {
-        txt = n ? dy(n) + ' for ' + name + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ')' : 'None of those days are on ' + name + '’s schedule.';
+        var fdO = n ? schedHours12(scO, s, e, false) / (+scO.hours > 0 ? +scO.hours : (sc.hours || 8)) : 0;
+        txt = n ? dy(fdO) + ' for ' + name + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ')' : 'None of those days are on ' + name + '’s schedule.';
         warn = !n;
       }
       if (p && p.limit != null && p.balance && !p.balance.none && n) txt += ' · still counts against their balance';
@@ -1533,7 +1679,7 @@
   // Tapping a notification opens the right tab (after the PIN, if the app was locked).
   function applyGo() {
     var g = S.go; if (!g || $('#scr-main').hidden) return;
-    S.go = ''; if (g === 'hub' || g === 'off' || g === 'day') { closeSheet(); setTab(g); }
+    S.go = ''; if (g === 'hub' || g === 'off' || g === 'day' || g === 'cal') { closeSheet(); setTab(g); }
   }
   function openSettings() {
     var me = S.me || A.ls('me') || {};
@@ -1550,7 +1696,8 @@
     }
     h += '<button type="button" class="btn block" data-act="lock-now">Lock now</button><button type="button" class="btn warn block" data-act="sign-out">Sign out of this phone</button>';
     h += '<p class="readonly-note">Full records (who opened, confirmed and signed) are in Office Hub on a computer.</p>';
-    openSheet('Settings', h);
+    var pg = $('#page-set');   // v12: Settings is a tab; the gear buttons open that tab
+    if (pg) { pg.innerHTML = '<div class="page-head"><div><h1>Settings</h1></div></div>' + h; }
     PUSH.note = ''; PUSH.draft = null; pushRender(); pushLoad(); faceIdRender(); calLoad();
   }
   /* v9: optional "Add to my Calendar" (office Time Off calendar: approved time off, holidays, office closed days, PTOA) */
@@ -1641,7 +1788,10 @@
     var tb = e.target.closest('[data-tab]'); if (tb) { setTab(tb.dataset.tab); return; }
     var b = e.target.closest('[data-act]'); if (!b) return;
     var act = b.dataset.act, id = b.dataset.id;
-    if (act === 'settings') openSettings();
+    if (act === 'settings') { closeSheet(); setTab('set'); return; }   // v12
+    if (act === 'cal-prev' || act === 'cal-next') { CALS.m = calMonthShift(CALS.m || today().slice(0, 7), act === 'cal-prev' ? -1 : 1); CALS.sel = CALS.m === today().slice(0, 7) ? today() : CALS.m + '-01'; renderCal(); return; }   // v12
+    if (act === 'cal-today') { CALS.m = today().slice(0, 7); CALS.sel = today(); renderCal(); return; }
+    if (act === 'cal-day') { CALS.sel = b.dataset.day; if (CALS.sel.slice(0, 7) !== CALS.m) CALS.m = CALS.sel.slice(0, 7); renderCal(); return; }
     else if (act === 'open-day') { S.sel = id; setTab('day'); }
     else if (act === 'day') { S.sel = id; renderDay(); if (!S.days[id]) A.call({ a: 'dd.day', id: id }).then(function (j) { S.days[id] = j.day; A.ls('cache.days', S.days); if (S.sel === id) renderDay(); }, function () {}); }
     else if (act === 'past') { S.past = !S.past; renderDay(); }
@@ -1718,9 +1868,9 @@
     });
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () {});
     window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet, openAnnounce: openAnnounce, openSign: openSign, welcome: maybeWelcome, appleRoute: appleRoute, dayModel: dayModel };
-    var gm = /[#&]go=(hub|off|day)(?:&|$)/.exec(location.hash || '');
+    var gm = /[#&]go=(hub|cal|off|day)(?:&|$)/.exec(location.hash || '');
     if (gm) { S.go = gm[1]; if (!/[#&]c=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} } }
-    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (d && d.type === 'ohp-go' && /^(hub|off|day)$/.test(d.go)) { S.go = d.go; applyGo(); if (!$('#scr-main').hidden) refresh(false); } });
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (d && d.type === 'ohp-go' && /^(hub|cal|off|day)$/.test(d.go)) { S.go = d.go; applyGo(); if (!$('#scr-main').hidden) refresh(false); } });
     var hasHash = /[#&]c=/.test(location.hash);
     initPair();
     if (A.ls('token') && !hasHash) {
