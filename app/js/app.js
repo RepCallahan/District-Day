@@ -1,4 +1,4 @@
-/* Office Hub phone app v1: Office Hub, District Day (finalized days only, read-only), Time Off.
+/* Office Hub phone app v1 (v9: Add to my Calendar in Settings; v10: coverage for admins): Office Hub, District Day (finalized days only, read-only), Time Off.
    Data comes from the Office Hub Apps Script (Phone add-on). No Trello key or token is used. */
 (function () {
   'use strict';
@@ -788,6 +788,30 @@
     if (!b) { b = document.createElement('i'); b.className = 'tabbadge'; tab.appendChild(b); }
     b.textContent = n > 9 ? '9+' : String(n);
   }
+  /* v10: coverage for administrators (the office script works it out; shown on Needs your decision and Approve) */
+  function covDl(arr) { var a = arr.slice(0, 3).map(function (d) { return fShort(d.date); }).join('; '); return arr.length > 3 ? a + ' and ' + (arr.length - 3) + ' more' : a; }
+  function covPhone(p) {
+    var cov = p.cov || [], none = cov.filter(function (d) { return d.level === 'none'; }), part = cov.filter(function (d) { return d.level === 'partial'; }), h = '';
+    if (none.length) {
+      var who = {}; none.forEach(function (d) { (d.away || []).forEach(function (a) { who[a.name] = a.pol; }); });
+      h += '<div class="warnbox cov-box"><b>Coverage:</b> approving leaves ' + (none[0].min > 1 ? 'fewer than ' + none[0].min + ' staff' : 'nobody') + ' in the office on ' + esc(covDl(none)) + '. Out: ' + esc(Object.keys(who).map(function (n) { return n + ' (' + who[n] + ')'; }).join(', ')) + '. You can still approve.</div>';
+    }
+    if (part.length) {
+      var pp = {}; part.forEach(function (d) { (d.partial || []).forEach(function (x) { pp[x.name] = x.name + ' out ' + fHM(x.from) + '–' + fHM(x.to) + ' (' + x.pol + ')'; }); });
+      var pa = {}; part.forEach(function (d) { (d.away || []).forEach(function (a) { pa[a.name] = a.name + ' (' + a.pol + ')'; }); });
+      h += '<div class="warnbox part cov-box"><b>Partial coverage</b> on ' + esc(covDl(part)) + ': ' + esc(Object.keys(pp).map(function (k) { return pp[k]; }).join(', ')) + (Object.keys(pa).length ? '; out all day: ' + esc(Object.keys(pa).map(function (k) { return pa[k]; }).join(', ')) : '') + '.</div>';
+    }
+    var ov = p.overlap || [];
+    if (ov.length) {
+      h += '<div class="cov-list"><div class="cov-h">Others asked for the same days · oldest first</div>' + ov.map(function (q) {
+        var stt = ST[q.status] || ['off', q.status];
+        return '<div class="cov-row' + (q.self ? ' self' : '') + '"><div class="row-title">' + esc(q.name) + (q.first ? ' <span class="badge">Asked first</span>' : '') + (q.self ? ' <span class="badge off">This request</span>' : '') + '</div>' +
+          '<div class="row-sub">' + esc(q.polName) + ' · ' + esc(reqWhen(q)) + ' · <span class="badge ' + stt[0] + '">' + esc(stt[1]) + '</span></div>' +
+          '<div class="row-sub">Asked ' + esc(q.submitted ? stamp(q.submitted) : '—') + ' · ' + esc(dy(q.hist.days)) + ' off in ' + esc(q.hist.year) + ' · last contested day: ' + esc(q.hist.lastContested ? fShort(q.hist.lastContested) + ', ' + q.hist.lastContested.slice(0, 4) : 'none') + '</div></div>';
+      }).join('') + '</div>';
+    }
+    return h;
+  }
   function pendingCard(list) {
     var open = list.filter(function (p) { return p.canDecide; }).length;
     var h = '<div class="card decide-card"><div class="card-head"><h2>Needs your decision</h2>' + (open ? '<span class="badge pend">' + open + ' waiting</span>' : '') + '</div>';
@@ -801,6 +825,7 @@
         '<div class="row-sub">' + esc(p.polName) + ' · ' + esc(when) + ' · ' + esc(amt) + '</div>' +
         (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') +
         (extra.length ? '<div class="row-sub">' + esc(extra.join(' · ')) + '</div>' : '') +
+        (p.canDecide ? covPhone(p) : '') +
         (p.canDecide ? '<div class="decide-btns"><button type="button" class="btn small primary" data-act="decide" data-kind="approve" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Approve</button><button type="button" class="btn small warn" data-act="decide" data-kind="reject" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Reject</button></div>'
           : '<div class="row-sub"><i>Another admin needs to approve your own request.</i></div>') + '</div></li>';
     }).join('') + '</ul></div>';
@@ -810,7 +835,7 @@
     var ok = kind === 'approve';
     var amt = p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days);
     openSheet(ok ? 'Approve request' : 'Reject request',
-      '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + '</div>' +
+      '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + (ok ? covPhone(p) : '') + '</div>' +
       '<div class="f"><label for="dc-note">Note to ' + esc(firstName(p.name) || 'them') + ' (optional)</label><textarea id="dc-note" maxlength="2000" placeholder="' + (ok ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>' +
       '<p class="muted" style="margin:0;font-size:13px">Office Hub’s usual Time Off emails and calendar updates apply, the same as deciding on Trello.</p><p class="form-error" id="dc-err" role="alert"></p>' +
       '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="dc-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
@@ -1516,6 +1541,7 @@
       '<div class="kv"><span>Unlock</span><b>' + esc(me.admin ? 'Face ID or PIN each time you open the app' : 'Stays unlocked ' + ((S.v5 || A.ls('v5') || {}).staffDays || 30) + ' days on this phone') + '</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Notifications</h2></div><div id="push-body"><p class="push-note">Checking…</p></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Face ID</h2></div><div id="fid-body"><p class="push-note">Checking…</p></div></div>';
+    h += '<div class="card"><div class="card-head"><h2>Calendar</h2></div><div id="cal-body">' + calBody((S.to || {}).cal) + '</div></div>';   // v9
     if (me.admin) {
       var adminBtns = '<button type="button" class="btn block" data-act="admin-add">Add a phone</button><button type="button" class="btn block" data-act="admin-phones">Paired phones</button>';
       if (!ddIsConnected()) adminBtns += '<button type="button" class="btn block" data-act="admin-dd">District Day link</button>';
@@ -1525,7 +1551,29 @@
     h += '<button type="button" class="btn block" data-act="lock-now">Lock now</button><button type="button" class="btn warn block" data-act="sign-out">Sign out of this phone</button>';
     h += '<p class="readonly-note">Full records (who opened, confirmed and signed) are in Office Hub on a computer.</p>';
     openSheet('Settings', h);
-    PUSH.note = ''; PUSH.draft = null; pushRender(); pushLoad(); faceIdRender();
+    PUSH.note = ''; PUSH.draft = null; pushRender(); pushLoad(); faceIdRender(); calLoad();
+  }
+  /* v9: optional "Add to my Calendar" (office Time Off calendar: approved time off, holidays, office closed days, PTOA) */
+  function calBody(c) {
+    if (c === undefined) return '<p class="push-note">Checking…</p>';
+    if (!c || !c.https) return '<p class="push-note">The office calendar link isn’t available yet. It appears here after the office script update.</p>';
+    return '<p class="push-note">Optional: add office time off, holidays, office closed days and PTOA to the Calendar app. It updates on its own.</p>' +
+      '<div style="display:flex;flex-direction:column;gap:8px">' + (c.webcal ? '<a class="btn primary block" href="' + esc(c.webcal) + '">Add to my Calendar</a>' : '') +
+      '<button type="button" class="btn block" data-act="cal-copy">Copy calendar link</button></div>' +
+      '<p class="push-note" style="margin:10px 0 0">When asked, tap <b>Subscribe</b>. For Account choose <b>iCloud</b> so it also shows on your Mac. Already added with iCloud on your Mac? You don’t need to add it again.</p>';
+  }
+  function calLoad() {
+    if (S.to && S.to.cal && S.to.cal.https) return;
+    A.call({ a: 'to.view' }).then(function (j) {
+      if (j && j.ok !== false) { S.to = j; A.ls('cache.to', j); }
+      var box = $('#cal-body'); if (box) box.innerHTML = calBody((j && j.cal) || null);
+    }, function () { var box = $('#cal-body'); if (box) box.innerHTML = calBody(null); });
+  }
+  function calCopy() {
+    var c = (S.to || {}).cal, u = c && c.https;
+    if (!u) { toast('The calendar link isn’t available yet.', true); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(function () { toast('Calendar link copied.'); }, function () { toast('Couldn’t copy. Try again.', true); });
+    else toast('Couldn’t copy on this phone.', true);
   }
   function adminAdd() {
     openSheet('Add a phone', '<p class="empty">Loading staff…</p>');
@@ -1622,6 +1670,7 @@
     else if (act === 'admin-dd') adminDd(false);
     else if (act === 'admin-dd-change') adminDdChange();
     else if (act === 'revoke') { b.disabled = true; A.call({ a: 'admin.revoke', id: id }).then(function () { toast('Phone removed.'); adminPhones(); }, function (er) { b.disabled = false; toast(msg(er), true); }); }
+    else if (act === 'cal-copy') calCopy();
     else if (act === 'lock-now') { closeSheet(); showLock(''); }
     else if (act === 'sign-out') signOut();
     else if (act === 'push-on') pushOn();
