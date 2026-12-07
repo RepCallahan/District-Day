@@ -3,7 +3,7 @@
    It is not a password: every request still needs a pairing code, a PIN or Face ID. With it filled in, staff type
    only their pairing code. A phone that was already set up keeps the link it saved. */
 window.OHP_CONFIG = {
-  VERSION: '8.0.0',
+  VERSION: '10.0.0',
   OFFICE_URL: 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec',
   STORE: 'officehub.phone.',
   MAP_STYLE: 'https://tiles.openfreemap.org/styles/liberty',
