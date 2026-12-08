@@ -388,3 +388,12 @@ a, button, label, summary, input, select, textarea, [role="button"], [data-act],
 .ap-title { margin: 0; font-size: 21px; font-weight: 750; line-height: 1.22; color: var(--navy); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .ap-preview { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .ap-btns { display: grid; gap: 10px; margin-top: 4px; }
+
+/* v15: solid background-colored strip behind the status bar / safe area, so page titles and the profile photo never scroll under it.
+   The app has no top gradient/blur overlay of its own. */
+body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--safe-top); background: var(--bg); z-index: 29; pointer-events: none; }
+
+/* v15: District Day dates on the Calendar tab. Finalized = theme-blue tint; planned = lighter with a dashed navy edge. */
+.cal-cell.dd { background: #dbe5f2; border-color: #b9c9de; }
+.cal-cell.dd .cal-num { color: var(--navy); font-weight: 750; }
+.cal-cell.dd.dd-planned { background: #eef3f9; border: 1.5px dashed #7f97b8; }

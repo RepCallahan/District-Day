@@ -448,7 +448,7 @@
     }
   }
   function renderAll() { renderHub(); renderDay(); renderOff(); if (S.tab === 'cal') renderCal(); if (S.tab === 'set') { try { openSettings(); } catch (eS) {} } }   // v12
-  function gearBtn() { return '<button type="button" class="icon-btn" data-act="settings" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>'; }
+  function gearBtn() { return ''; }   // v15: the top-right settings gear is removed from every page header (Settings is in the bottom toolbar)
 
   /* ---------- Office Hub tab ---------- */
   function todayBadge(kind) {
@@ -851,6 +851,12 @@
     var w = (plan.times || {})[String(wd)];
     return { win: w && w.from && w.to ? w : null };
   }
+  // v15: District Day dates are highlighted. Finalized = solid theme-blue tint; planned (planner draft, Phone Addon v17 fin: 0) = lighter with a dashed navy edge.
+  function calDdCls(items) {
+    var dd = items.filter(function (x) { return x.k === 'dd'; });
+    if (!dd.length) return '';
+    return dd.some(function (x) { return !x.planned; }) ? ' dd' : ' dd dd-planned';
+  }
   function calDayItems(C, d) {
     var items = [], wd = pd(d).getDay(), we = wd === 0 || wd === 6, closed = false;
     (C.holidays || []).forEach(function (h) {
@@ -862,7 +868,7 @@
       }
     });
     (C.districtDays || []).forEach(function (x) {
-      if (x.date <= d && calEnd(x) >= d) items.push({ k: 'dd', chip: 'District Day', tiny: 'DD', title: x.name && x.name !== 'District Day' ? 'District Day · ' + x.name : 'District Day', sub: x.note || (x.src === 'planner' ? 'Planned in the District Day planner' : 'Planned in Office Hub') });   // v14: planner days (Phone Addon v16)
+      if (x.date <= d && calEnd(x) >= d) items.push({ k: 'dd', chip: 'District Day', tiny: 'DD', title: x.name && x.name !== 'District Day' ? 'District Day · ' + x.name : 'District Day', sub: x.note || (x.src === 'planner' ? 'Planned in the District Day planner' : 'Planned in Office Hub'), planned: x.src === 'planner' && x.fin === 0 });   // v14: planner days (Phone Addon v16)
     });
     (C.off || []).forEach(function (r) {
       if (!(r.start <= d && r.end >= d)) return;
@@ -903,7 +909,7 @@
     for (var i = 0; i < weeks * 7; i++) {
       var d = addDays(gridStart, i), other = d.slice(0, 7) !== ym, wd = pd(d).getDay();
       var items = calDayItems(C, d), closed = items.some(function (x) { return x.k === 'closed' || x.k === 'ptoa'; });
-      var cls = 'cal-cell' + (other ? ' other' : '') + (!other && (wd === 0 || wd === 6) ? ' we' : '') + (closed ? ' closed' : '') + (d === t ? ' today' : '') + (d === CALS.sel ? ' is-sel' : '');
+      var cls = 'cal-cell' + (other ? ' other' : '') + (!other && (wd === 0 || wd === 6) ? ' we' : '') + (closed ? ' closed' : '') + (d === t ? ' today' : '') + (d === CALS.sel ? ' is-sel' : '') + calDdCls(items);   // v15
       html += '<button type="button" class="' + cls + '" data-act="cal-day" data-day="' + d + '" aria-label="' + esc(fShort(d)) + '"><span class="cal-num">' + (+d.slice(8, 10)) + '</span>' +
         (items.length ? '<span class="cal-dots">' + items.slice(0, 4).map(function (x) { return '<i class="cal-dot ' + calCls(x.k) + '"></i>'; }).join('') + '</span>' : '') +
         (items.length > 4 ? '<span class="cal-more">+' + (items.length - 4) + '</span>' : '') + '</button>';
