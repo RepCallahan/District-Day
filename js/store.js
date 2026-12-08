@@ -29,6 +29,39 @@
     }
   };
 
+  /* v10 HideDeleted: a small list of deleted days, state.deleted = [{ id, uid, at }], so a day deleted here is not put back by another
+     open planner window or device (the merge used to keep any day the other copy still had). A copy is "the deleted day" when it has the
+     same date id and the same day uid, or (old days with no uid) it was last edited before the delete. A NEW day on the same date has a new
+     uid and is never hit. The list is merged between copies and old entries are dropped after 120 days. */
+  var TOMB_KEEP_MS = 120 * 86400000, TOMB_MAX = 300, TOMB_GRACE_MS = 10 * 60 * 1000;
+  function tombKey(t) { return String(t.id) + '|' + (t.uid || '') + '|' + (t.at || 0); }
+  function mergeTombs(a, b) {
+    var seen = {}, out = [], now = Date.now();
+    (Array.isArray(a) ? a : []).concat(Array.isArray(b) ? b : []).forEach(function (t) {
+      if (!t || t.id == null || !(+t.at > 0) || now - t.at > TOMB_KEEP_MS) return;
+      var k = tombKey(t); if (seen[k]) return; seen[k] = 1; out.push({ id: String(t.id), uid: t.uid ? String(t.uid) : '', at: +t.at });
+    });
+    out.sort(function (x, y) { return x.at - y.at; });
+    return out.length > TOMB_MAX ? out.slice(out.length - TOMB_MAX) : out;
+  }
+  function isDead(d, id, tombs) {
+    if (!d || !Array.isArray(tombs)) return false;
+    for (var i = 0; i < tombs.length; i++) {
+      var t = tombs[i]; if (!t || String(t.id) !== String(id)) continue;
+      if (t.uid && d.uid) { if (String(t.uid) === String(d.uid)) return true; continue; }
+      if ((+d.updatedAt || 0) <= (+t.at || 0) + TOMB_GRACE_MS) return true;
+    }
+    return false;
+  }
+  function dropDead(s) {
+    if (!s || !s.days || !Array.isArray(s.deleted) || !s.deleted.length) return;
+    Object.keys(s.days).forEach(function (k) { var d = s.days[k]; if (isDead(d, (d && d.id) || k, s.deleted)) delete s.days[k]; });
+    if (s.current && !s.days[s.current]) s.current = Object.keys(s.days)[0] || null;
+  }
+  function tombsNew(mine, theirs) {
+    var have = {}; (Array.isArray(theirs) ? theirs : []).forEach(function (t) { if (t) have[tombKey(t)] = 1; });
+    return (Array.isArray(mine) ? mine : []).some(function (t) { return t && !have[tombKey(t)]; });
+  }
   function empty() { return { v: 1, settings: {}, days: {}, current: null }; }
   var state = empty(), rev = 0, backend = SimGoogle, listeners = [];
   function emit(s) { listeners.forEach(function (f) { try { f(s); } catch (e) {} }); }
@@ -39,6 +72,7 @@
       if (r.has) { try { state = JSON.parse(r.body); } catch (e) { state = empty(); } }
       if (!state.days) state.days = {};
       if (!state.settings) state.settings = {};
+      dropDead(state);   // v10: a deleted day that an old window put back is not shown
       return state;
     });
   }
@@ -51,6 +85,8 @@
     });
     Object.keys(theirs.days).forEach(function (k) { if (!mine.days[k] && mine._deleted && mine._deleted[k]) delete out.days[k]; });
     out.settings = mine.settings; out.current = mine.current;
+    var tb = mergeTombs(theirs.deleted, mine.deleted); if (tb.length) out.deleted = tb; else delete out.deleted;   // v10
+    dropDead(out);
     return out;
   }
   var queue = Promise.resolve();
@@ -98,6 +134,8 @@
           if (!a || (b.updatedAt || 0) > (a.updatedAt || 0)) mineNewer = true;
         });
         if (mine._deleted && Object.keys(mine._deleted).length) mineNewer = true;
+        if (tombsNew(mine.deleted, theirs.deleted)) mineNewer = true;   // v10: our deleted days must reach the other copy
+        Object.keys(theirs.days || {}).forEach(function (k) { if (!state.days[k]) mineNewer = true; });   // v10: a day the other copy still has but we dropped (deleted) is removed there too
         if (mineNewer) {
           return backend.put(JSON.stringify(state), rev).then(function (w) {
             rev = w.rev;
