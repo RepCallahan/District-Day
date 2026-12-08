@@ -313,6 +313,7 @@
       }
       renderAll();
       setTimeout(maybeWelcome, 700);
+      setTimeout(popCheck, 1200);                                  // v14: announcement popup
   }
   /* ---------- v6: stay connected by itself ---------- */
   var RC = { t: null, wt: null, i: 0, steps: [1000, 2000, 4000, 8000, 15000] };
@@ -861,7 +862,7 @@
       }
     });
     (C.districtDays || []).forEach(function (x) {
-      if (x.date <= d && calEnd(x) >= d) items.push({ k: 'dd', chip: 'District Day', tiny: 'DD', title: x.name && x.name !== 'District Day' ? 'District Day · ' + x.name : 'District Day', sub: x.note || 'Planned in Office Hub' });
+      if (x.date <= d && calEnd(x) >= d) items.push({ k: 'dd', chip: 'District Day', tiny: 'DD', title: x.name && x.name !== 'District Day' ? 'District Day · ' + x.name : 'District Day', sub: x.note || (x.src === 'planner' ? 'Planned in the District Day planner' : 'Planned in Office Hub') });   // v14: planner days (Phone Addon v16)
     });
     (C.off || []).forEach(function (r) {
       if (!(r.start <= d && r.end >= d)) return;
@@ -1136,7 +1137,7 @@
     var long = (a.message || '').length > 160, open = S.annOpen[a.id];
     var when = a.created ? stamp(a.created.length > 10 ? a.created : a.created + 'T18:00:00Z').replace(/, \d.*$/, '') : '';
     var side = a.pinned ? '<span class="badge pin">Pinned</span>' : ((a.read === false || (a.read == null && i === 0)) ? '<span class="badge">New</span>' : '');
-    var h = '<li class="ann-row' + (a.pinned ? ' is-pinned' : '') + '"><div class="row-main"><div class="row-title">' + esc(a.title) + '</div><div class="row-sub">' + esc([a.author, when].filter(Boolean).join(' · ')) + '</div>' +
+    var h = '<li class="ann-row' + (a.pinned ? ' is-pinned' : '') + '" data-ann="' + esc(a.id) + '"><div class="row-main"><div class="row-title">' + esc(a.title) + '</div><div class="row-sub">' + esc([a.author, when].filter(Boolean).join(' · ')) + '</div>' +
       (a.message ? '<p class="ann-msg">' + esc(long && !open ? a.message.slice(0, 150) + '…' : a.message) + '</p>' + (long ? '<button type="button" class="ann-more" data-act="ann" data-id="' + esc(a.id) + '">' + (open ? 'Show less' : 'Read more') + '</button>' : '') : '') +
       (a.url ? '<div style="margin-top:6px"><button type="button" class="doc-open" data-act="open-doc" data-title="' + esc(a.title) + '" data-url="' + esc(a.url) + '">Open link ›</button></div>' : '');
     if (a.ackReq) {
@@ -1780,6 +1781,87 @@
     });
   }
 
+  /* ---------- v14: announcement popup ----------
+     When the app opens or refreshes and there is a live announcement this person has not cleared yet, a card shows over a
+     dimmed screen, one at a time, urgent ones first. "Require acknowledgment" -> one "I've read this" button (saved with the
+     same ann.ack as the Overview button; the card comes back until it is confirmed). Otherwise one "Got it" button, which
+     clears it on this phone (kept in this phone's storage) and sends the usual "opened" receipt. Tapping the card opens
+     the announcement on the Overview. Nothing new is stored on the office server. */
+  var POP = { q: [], cur: null, session: {} };
+  function popStore(k) { var v = A.ls(k); return v && typeof v === 'object' ? v : {}; }
+  function popKey(a) { return a.id + ':' + (a.v || 1); }
+  function popRemember(k, a) {
+    var m = popStore(k); m[popKey(a)] = Date.now();
+    var ks = Object.keys(m); if (ks.length > 200) ks.sort(function (x, y) { return m[x] - m[y]; }).slice(0, ks.length - 200).forEach(function (x) { delete m[x]; });
+    A.ls(k, m);
+  }
+  function popCreated(a) { var c = a.created || a.date || ''; var t = c ? Date.parse(c.length > 10 ? c : c + 'T18:00:00Z') : NaN; return isNaN(t) ? 0 : t; }
+  function popWanted(a) {
+    if (!a || !a.id || POP.session[popKey(a)]) return false;
+    var me = S.me || {};
+    if (a.author && me.name && a.author === me.name) return false;              // your own announcement
+    if (a.ackReq) return !a.acked;                                                 // required: until "I've read this"
+    if (popStore('annpop.seen')[popKey(a)]) return false;                        // "Got it" already tapped on this phone
+    if (a.read && !popStore('annpop.pend')[popKey(a)]) return false;             // opened before (here or in Trello)
+    var c = popCreated(a); return !c || Date.now() - c < 14 * 864e5;               // only recent ones
+  }
+  function popBlocked() {
+    return document.hidden || $('#scr-main').hidden || editing() || !$('#sheet-wrap').hidden || !$('#doc-wrap').hidden;
+  }
+  function popCheck() {
+    if (POP.cur || !S.hub || !Array.isArray(S.hub.announcements) || popBlocked()) return;
+    var list = S.hub.announcements.filter(popWanted).sort(function (x, y) {
+      return ((y.urgent ? 1 : 0) - (x.urgent ? 1 : 0)) || (popCreated(y) - popCreated(x));
+    });
+    if (!list.length) return;
+    list.forEach(function (a) { if (!a.ackReq) popRemember('annpop.pend', a); });
+    POP.q = list.map(function (a) { return a.id; });
+    popNext();
+  }
+  function popClose() { var w = $('#ann-pop'); if (w) w.remove(); POP.cur = null; }
+  function popNext() {
+    popClose();
+    while (POP.q.length) {
+      var a = findAnn(POP.q.shift());
+      if (a && popWanted(a)) { popShow(a); return; }
+    }
+  }
+  function popShow(a) {
+    POP.cur = a.id; POP.session[popKey(a)] = 1;
+    var when = a.created ? stamp(a.created.length > 10 ? a.created : a.created + 'T18:00:00Z').replace(/, \d.*$/, '') : '';
+    var msg = String(a.message || '').replace(/\s+/g, ' ').trim(), prev = msg.length > 180 ? msg.slice(0, 170).replace(/\s+\S*$/, '') + '…' : msg;
+    var tag = a.urgent ? '<span class="ap-urgent">Urgent</span>' : '<span class="badge">New</span>';
+    var btn = a.ackReq ? '<button type="button" class="btn primary block" data-act="ap-ack" data-id="' + esc(a.id) + '">I’ve read this</button>'
+      : '<button type="button" class="btn primary block" data-act="ap-got" data-id="' + esc(a.id) + '">Got it</button>';
+    var html = '<div class="ap-wrap" id="ann-pop" role="dialog" aria-modal="true" aria-labelledby="ap-title"><div class="ap-dim"></div><div class="ap-center">' +
+      '<div class="ap-card' + (a.urgent ? ' urgent' : '') + '" data-act="ap-open" data-id="' + esc(a.id) + '">' + (a.urgent ? '' : '<div class="ap-top"></div>') +
+      '<div class="ap-in"><div class="ap-head"><img class="ap-seal" src="img/wi-seal-loader.png" alt=""><div class="ap-hd"><div class="ap-hrow"><p class="ap-kicker">Office Announcement</p><div class="ap-tags">' + tag + '</div></div>' +
+      '<p class="ap-meta">' + esc([a.author || 'Office of Rep. Callahan', when].filter(Boolean).join(' · ')) + '</p></div></div>' +
+      '<h2 class="ap-title" id="ap-title">' + esc(a.title) + '</h2>' + (prev ? '<p class="ap-preview">' + esc(prev) + '</p>' : '') +
+      '<div class="ap-btns">' + btn + '</div></div></div></div></div>';
+    document.body.insertAdjacentHTML('beforeend', html);
+  }
+  function popGot(id) {
+    var a = findAnn(id);
+    if (a) {
+      popRemember('annpop.seen', a);
+      if (!a.read && !readSent[a.id] && A.getSession() && !S.offline && S.hub && S.hub.week) {   // the usual "opened" receipt (v5 office server)
+        readSent[a.id] = 1;
+        A.call({ a: 'ann.read', ids: [a.id] }).then(function () { a.read = true; A.ls('cache.hub', S.hub); appBadge(localBadge()); }, function () { delete readSent[a.id]; });
+      }
+    }
+    popNext();
+  }
+  function popOpen(id) {
+    var a = findAnn(id);
+    if (a && !a.ackReq) popRemember('annpop.seen', a);
+    POP.q = []; popClose();
+    if (!a) return;
+    S.annOpen[id] = true;
+    if (S.tab !== 'hub') setTab('hub'); else renderHub();
+    setTimeout(function () { var row = document.querySelector('[data-ann="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]'); if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60);
+  }
+
   /* ---------- events ---------- */
   document.addEventListener('change', function (e) {                    // keep unsaved notification choices when the card redraws
     var f = e.target && e.target.dataset && e.target.dataset.pp; if (!f) return;
@@ -1790,6 +1872,9 @@
     var tb = e.target.closest('[data-tab]'); if (tb) { setTab(tb.dataset.tab); return; }
     var b = e.target.closest('[data-act]'); if (!b) return;
     var act = b.dataset.act, id = b.dataset.id;
+    if (act === 'ap-ack') { ackAnn(id, b); popNext(); return; }   // v14 popup
+    if (act === 'ap-got') { popGot(id); return; }
+    if (act === 'ap-open') { popOpen(id); return; }
     if (act === 'settings') { closeSheet(); setTab('set'); return; }   // v12
     if (act === 'cal-prev' || act === 'cal-next') { CALS.m = calMonthShift(CALS.m || today().slice(0, 7), act === 'cal-prev' ? -1 : 1); CALS.sel = CALS.m === today().slice(0, 7) ? today() : CALS.m + '-01'; renderCal(); return; }   // v12
     if (act === 'cal-today') { CALS.m = today().slice(0, 7); CALS.sel = today(); renderCal(); return; }
@@ -1835,6 +1920,7 @@
     if (document.hidden) { S.hiddenAt = Date.now(); return; }
     if ($('#scr-main').hidden) return;
     markRead();
+    POP.session = {}; setTimeout(popCheck, 1200);                // v14: back on screen: an unconfirmed required announcement shows again
     if (S.drive && !S.wake && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }, function () {});
     wake();                                                      // v6: check right away (and reconnect by itself)
   });
@@ -1869,7 +1955,7 @@
       var k = $('[data-pad="' + pad + '"] [data-k="' + (e.key === 'Backspace' ? 'del' : e.key) + '"]'); if (k) k.click();
     });
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () {});
-    window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet, openAnnounce: openAnnounce, openSign: openSign, welcome: maybeWelcome, appleRoute: appleRoute, dayModel: dayModel };
+    window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet, openAnnounce: openAnnounce, openSign: openSign, annPopup: popCheck, welcome: maybeWelcome, appleRoute: appleRoute, dayModel: dayModel };
     var gm = /[#&]go=(hub|cal|off|day)(?:&|$)/.exec(location.hash || '');
     if (gm) { S.go = gm[1]; if (!/[#&]c=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} } }
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (d && d.type === 'ohp-go' && /^(hub|cal|off|day)$/.test(d.go)) { S.go = d.go; applyGo(); if (!$('#scr-main').hidden) refresh(false); } });

@@ -368,3 +368,23 @@ body.doc-open { overflow: hidden; }
    Pinch zoom is off through the viewport (maximum-scale=1). The signature pad (touch-action: none) and the map keep their own touch-action. */
 html, body { touch-action: manipulation; }
 a, button, label, summary, input, select, textarea, [role="button"], [data-act], .tab, .btn, .chip, .key, .day-pill, .cal-cell, .row, .link-btn, .icon-btn { touch-action: manipulation; }
+
+/* ---------- v14: announcement popup (centered card over a dimmed screen; design A, approved Dec 7) ---------- */
+.ap-wrap { position: fixed; inset: 0; z-index: 2200; }
+.ap-dim { position: absolute; inset: 0; background: rgba(15,25,40,.38); animation: fade .2s ease; }
+.ap-center { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.ap-card { position: relative; width: 100%; max-width: 342px; max-height: calc(100% - 48px); background: var(--panel); border-radius: 20px; border: 1px solid var(--line); overflow: hidden; cursor: pointer; display: flex; flex-direction: column; animation: fade .2s ease; }
+.ap-top { height: 4px; background: var(--navy); flex: 0 0 4px; }
+.ap-card.urgent::before { content: ''; position: absolute; left: 0; top: 18px; bottom: 18px; width: 4px; border-radius: 0 3px 3px 0; background: var(--red); z-index: 1; }
+.ap-in { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.ap-head { display: flex; align-items: center; gap: 12px; }
+.ap-seal { width: 46px; height: 46px; flex: 0 0 46px; display: block; }
+.ap-hd { flex: 1; min-width: 0; }
+.ap-hrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ap-kicker { margin: 0 0 2px; font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--navy); white-space: nowrap; }
+.ap-tags { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.ap-urgent { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase; background: var(--red-soft); color: var(--red); border: 1px solid var(--red-line); }
+.ap-meta { margin: 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-title { margin: 0; font-size: 21px; font-weight: 750; line-height: 1.22; color: var(--navy); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.ap-preview { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.ap-btns { display: grid; gap: 10px; margin-top: 4px; }

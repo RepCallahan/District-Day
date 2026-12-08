@@ -20,6 +20,13 @@ The matching Apps Script is a **separate** file: `District-Day-Script-v1.gs` (wi
 
 A short setup guide is in `District-Day-Setup-v1.md` / `.pdf` (same folder as this zip, or next to it when you unpack the install package).
 
+
+## New in v6: clerk PDF in the office's clerk format
+
+- **Clerk PDF and Print clerk sheet** now match the District Day Agenda the office has sent the Assembly Chief Clerk before: "Around the 35th District Day Agenda" header, the gold "Around the 35th District Days" seal, "Representative Calvin Callahan District Day Agenda" title, the date with ordinal, bold time ranges with "Title - Address", round bullets for descriptions, lunch shown as "Break for Lunch", and "#Aroundthe35th" footer. Times New Roman style, black text.
+- **Staff itinerary PDF** uses the same logo and format; its information is unchanged.
+- New files: `js/pdf-v6-ClerkFormat.js` (the generator) and `js/clerk-fonts-logo-v6.js` (fonts and seal). `js/pdf.js` stays in the repo but is no longer loaded. Each PDF is about 0.2 MB.
+
 ## What this Power-Up does
 
 - Plan Day is a list of saved days. Open / Edit a day, then Save to return to the list.
