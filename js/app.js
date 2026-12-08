@@ -169,26 +169,82 @@
     var hit = qt.some(function (w) { return name.toLowerCase().indexOf(w) >= 0; });
     return hit ? r : null;
   }
-  function parseNominatim(j) { return j && j[0] ? { lat: +j[0].lat, lon: +j[0].lon, name: j[0].display_name, country: j[0].display_name, src: 'Nominatim' } : null; }
-  function parsePhoton(j) {
-    var f = j && j.features && j.features[0]; if (!f || !f.geometry || !f.geometry.coordinates) return null;
+  /* v8 GeoFix: a numbered street address ("304 Kaphaem Rd, Tomahawk") is looked up in the US Census geocoder first (house-level).
+     If the street isn't found, close spellings that OpenStreetMap knows near there are tried (Kaphem -> Kaphaem). A match on the
+     street only (no house number) is kept but marked Approximate, so it shows in the planner. */
+  function parseNominatim(j) {
+    var x = j && j[0]; if (!x) return null; var ad = x.address || {};
+    return { lat: +x.lat, lon: +x.lon, name: x.display_name, country: x.display_name, src: 'Nominatim', house: !!ad.house_number, street: ad.road || '' };
+  }
+  function parsePhotonF(f) {
+    if (!f || !f.geometry || !f.geometry.coordinates) return null;
     var c = f.geometry.coordinates, p = f.properties || {};
     var name = [p.name, [p.housenumber, p.street].filter(Boolean).join(' '), p.city, p.state, p.postcode].filter(Boolean).join(', ');
-    return { lat: +c[1], lon: +c[0], name: name || 'Match', country: p.countrycode || p.country, src: 'Photon' };
+    return { lat: +c[1], lon: +c[0], name: name || 'Match', country: p.countrycode || p.country, src: 'Photon', house: !!p.housenumber, street: p.street || (p.osm_key === 'highway' ? p.name : '') || '' };
   }
+  function parsePhoton(j) { return parsePhotonF(j && j.features && j.features[0]); }
   function parseCensus(j) {
     var m = j && j.result && j.result.addressMatches && j.result.addressMatches[0];
     if (!m || !m.coordinates) return null;
-    return { lat: +m.coordinates.y, lon: +m.coordinates.x, name: m.matchedAddress, src: 'US Census' };
+    return { lat: +m.coordinates.y, lon: +m.coordinates.x, name: m.matchedAddress, src: 'US Census', house: true };
+  }
+  var HOUSE_RE = /^\s*([NSEW]?\d+[A-Za-z]?)\s+([A-Za-z].*)$/;
+  function splitAddr(q) {
+    var parts = String(q || '').split(','), m = HOUSE_RE.exec(parts[0] || '');
+    return m ? { num: m[1], street: m[2].trim(), rest: parts.slice(1).join(',').trim() } : null;
+  }
+  function streetCore(s) {
+    return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(road|rd|street|st|avenue|ave|drive|dr|lane|ln|court|ct|boulevard|blvd|way|trail|trl|place|pl|circle|cir|parkway|pkwy|north|south|east|west|n|s|e|w)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function lev(a, b) {
+    var m = a.length, n = b.length, d = [], i, j; for (i = 0; i <= m; i++) d[i] = [i]; for (j = 1; j <= n; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) for (j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n];
+  }
+  function censusOne(q) { return censusJsonp(q).then(parseCensus).catch(function () { return null; }); }
+  function nominatimOne(q) {
+    var wait = Math.max(0, 1100 - (Date.now() - lastGeoAt)); lastGeoAt = Date.now() + wait;
+    return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
+      return fetchJson('https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&countrycodes=us&q=' + encodeURIComponent(q)).then(parseNominatim);
+    }).catch(function () { return null; });
+  }
+  function photonAll(q) {
+    return fetchJson('https://photon.komoot.io/api/?limit=5&lang=en&q=' + encodeURIComponent(q)).then(function (j) {
+      return ((j && j.features) || []).map(parsePhotonF).filter(Boolean);
+    }).catch(function () { return []; });
+  }
+  function geocodeHouse(q, A) {   // numbered street address
+    return censusOne(q).then(function (r) { if (r) return r;
+      return nominatimOne(q).then(function (r1) {
+        r1 = plausible(q, r1); if (r1 && r1.house) return r1;
+        return photonAll(q).then(function (list) {
+          var r2 = list.map(function (x) { return plausible(q, x); }).filter(Boolean)[0] || null;
+          if (r2 && r2.house) return r2;
+          var want = streetCore(A.street), seen = {}, cands = [];
+          [r1].concat(list).forEach(function (x) {
+            var nm = x && x.street; if (!nm) return; var core = streetCore(nm);
+            if (!core || core === want || seen[core] || lev(core, want) > 2) return;
+            seen[core] = 1; cands.push(nm);
+          });
+          var chain = Promise.resolve(null);
+          cands.slice(0, 3).forEach(function (nm) {
+            chain = chain.then(function (hit) { if (hit) return hit;
+              return censusOne(A.num + ' ' + nm + (A.rest ? ', ' + A.rest : '')).then(function (c) { if (c) c.fixed = nm; return c; });
+            });
+          });
+          return chain.then(function (hit) {
+            if (hit) return hit;
+            var near = r1 || r2; if (near) near.approx = true;   // street only: keep it, but mark Approximate
+            return near;
+          });
+        });
+      });
+    });
   }
   function geocodeOne(q) {
-    var nom = function () {
-      var wait = Math.max(0, 1100 - (Date.now() - lastGeoAt)); lastGeoAt = Date.now() + wait;
-      return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
-        return fetchJson('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=' + encodeURIComponent(q)).then(parseNominatim);
-      }).catch(function () { return null; });
-    };
-    return nom().then(function (r) { return plausible(q, r); }).then(function (r) {
+    var A = splitAddr(q);
+    if (A) return geocodeHouse(q, A);
+    return nominatimOne(q).then(function (r) { return plausible(q, r); }).then(function (r) {
       if (r) return r;
       return fetchJson('https://photon.komoot.io/api/?limit=1&lang=en&q=' + encodeURIComponent(q)).then(parsePhoton).then(function (r2) { return plausible(q, r2); }).catch(function () { return null; });
     }).then(function (r) {
@@ -205,12 +261,24 @@
     var run = function () {
       var chain = Promise.resolve(null);
       tries.forEach(function (t, i) {
-        chain = chain.then(function (res) { if (res) return res; return geocodeOne(t).then(function (r) { if (r && i > 0) r.partial = true; return r; }); });
+        chain = chain.then(function (res) { if (res && !res.approx) return res;
+          return geocodeOne(t).then(function (r) { if (r && i > 0 && i === tries.length - 1 && parts.length > 2) r.approx = true; if (r && i > 0) r.partial = !!r.approx; return (r && (!res || !r.approx)) ? r : res; });
+        });
       });
       return chain;
     };
     geoQueue = geoQueue.then(run, run); return geoQueue;
   }
+  function geoNoteOf(r) { return (r.approx || r.partial ? 'Approximate: ' : 'Match: ') + r.name + (r.fixed ? ' (spelling: ' + r.fixed + ')' : '') + (r.src ? ' (' + r.src + ')' : '') + (r.approx ? ' \u00b7 street only, house number not found' : ''); }
+  /* v8: shown as Approximate when the lookup said so, or (older saved stops) when a numbered address matched without its house number */
+  function isApprox(x) {
+    if (!x || x.lat == null) return false;
+    if (x.geoApprox || /^Approximate:/.test(String(x.geoNote || ''))) return true;
+    var A = splitAddr(x.geoAddr || x.addr), note = String(x.geoNote || '');
+    if (!A || !/^Match:/.test(note) || /US Census|Sample coordinates/.test(note)) return false;
+    return note.toLowerCase().indexOf(String(A.num).toLowerCase() + ' ') < 0;
+  }
+  function approxBadge(x, id) { return '<span class="badge ovr geo-status" data-relocate="' + h(id || x.id || '') + '" role="button" tabindex="0" title="' + h((x.geoNote || '') + ' \u00b7 Click to look it up again') + '">Approximate, check address</span>'; }
   function legRoute(a, b) {
     if (a && b && Math.abs(a[0] - b[0]) < 1e-6 && Math.abs(a[1] - b[1]) < 1e-6) {
       return Promise.resolve({ miles: 0, minutes: 0, pts: [[a[0], a[1]]], estimate: false });
@@ -369,7 +437,7 @@
   }
   function endCard(d, which) {
     var isStart = which === 'start', key = d[which], custom = !(LOCS[key] || findPlace(key)), c = d[which + 'Custom'] || {}, l = locOf(d, which);
-    var geo = custom && c.addr ? (c.lat != null ? '<span class="badge ok geo-status" title="' + h(c.geoNote || '') + '">Located</span>' : (c.geoNote ? '<span class="badge bad geo-status">Couldn\u2019t find, check address</span>' : '')) : '';
+    var geo = custom && c.addr ? (c.lat != null ? (isApprox(c) ? '<span class="badge ovr geo-status" title="' + h(c.geoNote || '') + '">Approximate, check address</span>' : '<span class="badge ok geo-status" title="' + h(c.geoNote || '') + '">Located</span>') : (c.geoNote ? '<span class="badge bad geo-status">Couldn\u2019t find, check address</span>' : '')) : '';
     return '<div class="stop pinned-stop" data-pin="' + which + '">' +
       '<div class="grip locked" aria-hidden="true">' + ICON.lock + '</div>' +
       '<div class="entry pinned" data-endcard="' + which + '">' +
@@ -388,7 +456,7 @@
     return '<div class="leg" data-prev="' + h(prev) + '" data-next="' + h(next) + '"><div></div><div class="leg-line"><span data-legto="' + h(next) + '"></span></div></div>';
   }
   function geoBadgeFor(x) {
-    return !x.addr ? '' : (x.lat != null ? '<span class="badge ok geo-status" title="' + h(x.geoNote || '') + '">Located</span>' : (x.geoNote ? '<span class="badge bad geo-status" title="' + h(x.geoNote) + '">Couldn\u2019t find, check address</span>' : ''));
+    return !x.addr ? '' : (x.lat != null ? (isApprox(x) ? approxBadge(x) : '<span class="badge ok geo-status" title="' + h(x.geoNote || '') + '">Located</span>') : (x.geoNote ? '<span class="badge bad geo-status" title="' + h(x.geoNote) + '">Couldn\u2019t find, check address</span>' : ''));
   }
   function itemCard(d, it, meetNo) {
     var x = it.x, grip = '<div class="grip" title="Drag to reorder" aria-label="Drag to reorder">' + ICON.grip + '</div>';
@@ -403,7 +471,7 @@
       var title = it.kind === 'meeting' ? (x.title || 'Untitled meeting') : (x.notes || '');
       return '<div class="stop item is-collapsed" data-id="' + it.id + '" data-kind="' + it.kind + '">' + grip +
         '<div class="entry compact ' + (it.kind === 'meeting' ? 'c-meet' : it.kind === 'charge' ? 'charging' : 'lunchbrk') + '" data-open="' + it.id + '" tabindex="0" role="button" aria-label="Open to edit">' +
-        '<div class="compact-row"><div class="e-titlerow c-line1">' + badge + '<span class="c-title">' + h(title) + '</span><span class="c-late" data-late="' + it.id + '"></span></div>' +
+        '<div class="compact-row"><div class="e-titlerow c-line1">' + badge + '<span class="c-title">' + h(title) + '</span>' + (x.addr && isApprox(x) ? approxBadge(x, it.id) : '') + '<span class="c-late" data-late="' + it.id + '"></span></div>' +
         '<div class="c-place">' + h(place) + '</div>' +
         '<div class="c-side"><span class="calc" data-calc="' + it.id + '"></span><div class="icon-row">' + chev(false) + del + '</div></div></div></div></div>';
     }
@@ -550,7 +618,7 @@
       c.geoSeq = (c.geoSeq || 0) + 1; var seq = c.geoSeq;
       geocode(q).then(function (r) {
         if (!cur() || cur() !== d || seq !== c.geoSeq) return;
-        if (r) { c.lat = r.lat; c.lon = r.lon; c.geoAddr = q; c.geoNote = (r.partial ? 'Approximate: ' : 'Match: ') + r.name; }
+        if (r) { c.lat = r.lat; c.lon = r.lon; c.geoAddr = q; c.geoNote = geoNoteOf(r); c.geoApprox = !!(r.approx || r.partial); }
         else { c.lat = c.lon = null; c.geoAddr = q; c.geoNote = 'Couldn\u2019t find, check address'; }
         touch(); renderDayPlan(); recalc(true);
       }, function () { if (seq !== c.geoSeq) return; c.geoNote = 'Couldn\u2019t find, check address'; touch(); renderDayPlan(); recalc(true); });
@@ -783,8 +851,9 @@
     if (state === 'empty') { if (badge) badge.remove(); return; }
     if (!badge) { badge = document.createElement('span'); badge.className = 'badge geo-status'; row.appendChild(badge); }
     badge.hidden = false;
-    badge.className = 'badge geo-status ' + (state === 'ok' ? 'ok' : state === 'bad' ? 'bad' : 'off');
-    badge.textContent = state === 'locating' ? 'Locating\u2026' : state === 'ok' ? 'Located' : 'Couldn\u2019t find, check address';
+    badge.className = 'badge geo-status ' + (state === 'ok' ? 'ok' : state === 'bad' ? 'bad' : state === 'approx' ? 'ovr' : 'off');
+    badge.textContent = state === 'locating' ? 'Locating\u2026' : state === 'ok' ? 'Located' : state === 'approx' ? 'Approximate, check address' : 'Couldn\u2019t find, check address';
+    if (state === 'approx') badge.setAttribute('data-relocate', m.id); else badge.removeAttribute('data-relocate');
     badge.title = title || '';
   }
   function flushMeetings() {
@@ -824,18 +893,18 @@
     clearTimeout(locateTimers[m.id]);
     locateTimers[m.id] = setTimeout(function () { locate(m); }, immediate ? 0 : 700);
   }
-  function locate(m) {
+  function locate(m, force) {
     var q = (m.addr || '').trim();
     if (!q) { m.lat = m.lon = null; m.geoAddr = ''; m.geoNote = ''; setGeoBadge(m, 'empty'); recalc(); return; }
-    if (m.geoAddr === q && m.lat != null) { setGeoBadge(m, 'ok', m.geoNote); return; }
+    if (m.geoAddr === q && m.lat != null && !force) { setGeoBadge(m, isApprox(m) ? 'approx' : 'ok', m.geoNote); return; }
     m.geoSeq = (m.geoSeq || 0) + 1; var seq = m.geoSeq;
     setGeoBadge(m, 'locating');
     geocode(q).then(function (r) {
       if (seq !== m.geoSeq || !cur() || !hasItem(cur(), m)) return;
       if (r) {
         m.lat = r.lat; m.lon = r.lon; m.geoAddr = q;
-        m.geoNote = (r.partial ? 'Approximate: ' : 'Match: ') + r.name + (r.src ? ' (' + r.src + ')' : '');
-        setGeoBadge(m, 'ok', m.geoNote);
+        m.geoNote = geoNoteOf(r); m.geoApprox = !!(r.approx || r.partial);
+        setGeoBadge(m, m.geoApprox ? 'approx' : 'ok', m.geoNote);
       } else {
         m.lat = m.lon = null; m.geoAddr = q; m.geoNote = 'Couldn\u2019t find, check address';
         setGeoBadge(m, 'bad', m.geoNote);
@@ -975,9 +1044,9 @@
       '<button class="primary" id="btn-fin"' + (fin.ok ? '' : ' disabled') + '>' + (d.finalized ? 'Finalize again and download files' : 'Finalize District Day') + '</button>' +
       '<button class="ghost" id="btn-pdf">Download clerk PDF</button><button class="ghost" id="btn-staff-pdf">Download staff sheet PDF</button><button class="ghost" id="btn-print-clerk">Print clerk sheet</button><button class="ghost" id="btn-print-full">Print full itinerary</button>' +
       '<a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.a) + '">Apple Maps route</a></div>' +
-      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds three files: the clerk PDF (meetings only), the staff itinerary PDF (including lunch and breaks), and a calendar file (Central Time).</p>' +
-      (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT \u00b7 ICS check: ' + h(d.finalized.check) + '</p>' +
-        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Three files are ready. If your browser (especially Safari) blocked more than one download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button><button class="primary" id="dl-ics">Download calendar file (.ics)</button></div></div>' : '') + '</div>';
+      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds two files: the clerk PDF (meetings only) and the staff itinerary PDF (including lunch and breaks). Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>' +
+      (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT \u00b7 Calendar check: ' + h(d.finalized.check) + '</p>' +
+        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Two files are ready. If your browser (especially Safari) blocked the second download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>' : '') + '<div id="itin-status"></div></div>';
     if (actions) actions.innerHTML = act;
     html += warn + '<div class="tl card">';
     p.timeline.forEach(function (t) {
@@ -987,9 +1056,10 @@
       else if (t.type === 'charge') html += tlRow('charge', E.fmtT(t.at) + ' \u2192 ' + E.fmtT(t.end), 'DC fast charge: ' + t.stop.st.n, t.stop.st.a + ', ' + t.stop.st.c + ' \u00b7 ' + t.stop.st.net + ' \u00b7 up to ' + t.stop.kw + ' kW \u00b7 ' + t.stop.st.p + ' ports' + (t.stop.adapter ? ' \u00b7 CCS (needs adapter)' : ' \u00b7 Tesla/NACS connector') + ' \u00b7 ' + Math.round(t.stop.off) + ' mi off route<br>' + Math.round(t.pctIn) + '% \u2192 ' + Math.round(t.pctOut) + '% \u00b7 adds ' + E.fmtDur(t.end - t.at) + ' (incl. ' + o.stopOverhead + ' min stop overhead)', '');
       else if (t.type === 'meeting') {
         var m = t.meeting, mm = m.m || {};
-        html += tlRow(t.late ? 'late' : 'meet', 'Arrive by ' + E.fmtT(t.arriveBy), (m.title || 'Meeting'), (mm.addr ? h(mm.addr) + '<br>' : '') + (mm.desc ? h(mm.desc) + '<br>' : '') + (mm.wear ? 'Wear: ' + h(mm.wear) + '<br>' : '') + (mm.notes ? 'Notes: ' + h(mm.notes) + '<br>' : '') +
+        html += tlRow(t.late ? 'late' : 'meet', 'Arrive by ' + E.fmtT(t.arriveBy), (m.title || 'Meeting'), (mm.addr ? h(mm.addr) + (isApprox(mm) ? ' <span class="badge ovr" title="' + h(mm.geoNote || '') + '">Approximate location</span>' : '') + '<br>' : '') + (mm.desc ? h(mm.desc) + '<br>' : '') + (mm.wear ? 'Wear: ' + h(mm.wear) + '<br>' : '') + (mm.notes ? 'Notes: ' + h(mm.notes) + '<br>' : '') +
           (t.late ? 'Earliest arrival ' + E.fmtT(t.at) : 'Planned arrival ' + E.fmtT(t.at) + ' \u00b7 ' + E.fmtDur(Math.max(0, t.slack)) + ' to spare') + ' \u00b7 Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + ' \u00b7 Leave ' + E.fmtT(t.departAt) +
-          (t.near && t.stay >= 90 ? '<br><span class="muted">Idle ' + E.fmtDur(t.stay) + ' here; ' + h(t.near.st.n) + ' is ' + t.near.d.toFixed(1) + ' mi away if you want to top up while parked.</span>' : ''), pct, true);
+          (t.near && t.stay >= 90 ? '<br><span class="muted">Idle ' + E.fmtDur(t.stay) + ' here; ' + h(t.near.st.n) + ' is ' + t.near.d.toFixed(1) + ' mi away if you want to top up while parked.</span>' : '') +
+          (d.finalized ? '<div class="np-panel" data-np-mid="' + h(m.id || '') + '" data-np-title="' + h(m.title || '') + '" hidden></div>' : ''), pct, true);
       } else if (isChargeT(t)) {
         var cb = t.br || {}, cloc = (t.node && t.node.addr) ? h(t.node.addr) : 'At the previous stop';
         html += tlRow('charge', E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), 'Charging stop', cloc + '<br>Length ' + E.fmtDur(t.dur) + (cb.notes ? '<br>Note: ' + h(cb.notes) : ''), pct);
@@ -1012,6 +1082,7 @@
     }
     if (rest) rest.innerHTML = html;
     renderRouteMap(p);
+    if (d.finalized) fillStaff(d); else { var stx = $('#itin-status'); if (stx) stx.innerHTML = ''; }
   }
   function tlRow(kind, time, title, body, extra, big) {
     return '<div class="tl-row k-' + kind + '"><div class="tl-time">' + h(time) + '</div><div class="tl-dot"></div><div class="tl-main"><div class="tl-title">' + (kind === 'charge' ? '<span class="badge ok">⚡ Charge</span> ' : kind === 'late' ? '<span class="badge bad">Late</span> ' : kind === 'break' ? '<span class="badge">Break</span> ' : '') + h(title).replace('DC fast charge: ', '') + ' ' + (extra || '') + '</div>' + (body ? '<div class="tl-body">' + (big ? body : body.replace(/&(?!amp;)/g, '&amp;')) + '</div>' : '') + '</div></div>';
@@ -1049,11 +1120,11 @@
   function summaryOut(d, p) { // compact finalized output the phone app reads (no keys, no tokens)
     var items = [];
     p.timeline.forEach(function (t) {
-      if (t.type === 'meeting') items.push({ k: 'meeting', title: t.meeting.title, addr: t.meeting.m.addr, wear: t.meeting.m.wear, desc: t.meeting.m.desc, notes: t.meeting.m.notes, lat: t.node.lat, lon: t.node.lon, by: t.arriveBy, plannedArrive: t.at, departAt: t.departAt });
+      if (t.type === 'meeting') items.push({ k: 'meeting', id: t.meeting.id, title: t.meeting.title, addr: t.meeting.m.addr, wear: t.meeting.m.wear, desc: t.meeting.m.desc, notes: t.meeting.m.notes, lat: t.node.lat, lon: t.node.lon, by: t.arriveBy, plannedArrive: t.at, departAt: t.departAt });
       else if (t.type === 'charge') items.push({ k: 'charge', title: t.stop.st.n, addr: t.stop.st.a + ', ' + t.stop.st.c, lat: t.stop.st.la, lon: t.stop.st.lo, at: t.at, mins: Math.round(t.end - t.at) });
       else if (t.type === 'drive') items.push({ k: 'drive', to: t.to.label, at: t.at, end: t.end, miles: Math.round(t.miles) });
-      else if (isChargeT(t)) items.push({ k: 'charge', title: 'Charging stop', addr: (t.node && t.node.addr) || '', lat: t.node && t.node.lat, lon: t.node && t.node.lon, at: t.at, mins: Math.round(t.dur), notes: (t.br && t.br.notes) || '' });
-      else if (t.type === 'break') items.push({ k: 'break', type: (t.br && t.br.type) || 'break', title: (t.node && t.node.label) || 'Break', addr: (t.node && t.node.addr) || '', notes: (t.br && t.br.notes) || '', at: t.at, end: t.end, dur: t.dur });
+      else if (isChargeT(t)) items.push({ k: 'charge', id: t.br && t.br.id, title: 'Charging stop', addr: (t.node && t.node.addr) || '', lat: t.node && t.node.lat, lon: t.node && t.node.lon, at: t.at, mins: Math.round(t.dur), notes: (t.br && t.br.notes) || '' });
+      else if (t.type === 'break') items.push({ k: 'break', id: t.br && t.br.id, type: (t.br && t.br.type) || 'break', title: (t.node && t.node.label) || 'Break', addr: (t.node && t.node.addr) || '', notes: (t.br && t.br.notes) || '', at: t.at, end: t.end, dur: t.dur });
     });
     return { date: d.date, start: locOf(d, 'start').label, end: locOf(d, 'end').label, leaveAt: p.leaveAt, arriveEnd: p.arriveEnd, vehicle: d.vehicle, items: items };
   }
@@ -1137,7 +1208,7 @@
     lastPack = pack;
     if (!auto) return;
     // Stagger the three downloads. Safari often allows only the first from one click; the results panel always has all three buttons.
-    var order = [pack.clerk, pack.staff, pack.ics];
+    var order = [pack.clerk, pack.staff];   // v8: no calendar file download (the subscribed calendar gets the events)
     order.forEach(function (f, i) { setTimeout(function () { download(f.name, f.mime, f.data); }, i * 550); });
   }
   function renderEditorFinalize() {
@@ -1148,9 +1219,9 @@
     var btn = $('#btn-fin-plan'); if (btn) btn.disabled = !(fin.ok && hasMeet);
     var html = '';
     if (!hasMeet) html += '<p class="muted small-note">Add at least one meeting with an address and arrive-by time before you finalize.</p>';
-    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds three files: the clerk PDF (meetings only), the staff itinerary PDF (including lunch and breaks), and a calendar file (Central Time).</p>';
-    if (d.finalized) html += '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT · ICS check: ' + h(d.finalized.check) + '</p>' +
-      '<div class="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Three files are ready. If your browser blocked more than one download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button><button class="primary" id="dl-ics">Download calendar file (.ics)</button></div></div>';
+    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds two files: the clerk PDF (meetings only) and the staff itinerary PDF (including lunch and breaks). Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>';
+    if (d.finalized) html += '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT · Calendar check: ' + h(d.finalized.check) + '</p>' +
+      '<div class="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Two files are ready. If your browser blocked the second download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>';
     box.innerHTML = html;
   }
   function finalize() {
@@ -1163,7 +1234,7 @@
     renderItin(); renderPlan(); renderEditorFinalize(); renderDaysList();
     offerPack(pack, true);
     publishFinalized(d, p, pack, summary);
-    toast('Finalized. Three files are ready: clerk PDF, staff sheet, and calendar file.');
+    toast('Finalized. Two files are ready: clerk PDF and staff sheet. The calendar updates on its own.');
     return pack;
   }
   function renderClerkSheet() {   // v6 ClerkFormat: same layout as the clerk PDF
@@ -1235,6 +1306,9 @@
       else if (t.dataset.brk === 'del') { var st1 = t.closest('.stop.item'); if (st1) removeItem(st1.getAttribute('data-id')); }
       else if (t.id === 'btn-pdf' || t.id === 'dl-clerk') { var f = (lastPack && lastPack.clerk) || filePack().clerk; if (t.id === 'btn-pdf') lastPack = filePack(); f = lastPack.clerk; download(f.name, f.mime, f.data); }
       else if (t.id === 'btn-staff-pdf' || t.id === 'dl-staff') { lastPack = lastPack || filePack(); if (t.id === 'btn-staff-pdf') lastPack = filePack(); download(lastPack.staff.name, lastPack.staff.mime, lastPack.staff.data); }
+      else if (t.dataset && t.dataset.relocate) relocateItem(t.dataset.relocate);
+      else if (t.id === 'btn-reopen') reopenDay();
+      else if (t.dataset && t.dataset.npPhoto) viewStaffPhoto(t.dataset.npPhoto, t.dataset.npCap || '');
       else if (t.id === 'dl-ics') { lastPack = lastPack || filePack(); download(lastPack.ics.name, lastPack.ics.mime, lastPack.ics.data); }
       else if (t.id === 'btn-print-clerk') printMode('clerk'); else if (t.id === 'btn-print-full') printMode('full');
       else if (t.id === 'btn-ics' ) download('District-Day-' + viewDay().date + '.ics', 'text/calendar', makeIcs());
@@ -1481,10 +1555,80 @@
       return backend.finalize({
         day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, preparedBy: settings().preparedBy },
         summary: summary,
-        files: { clerk: parts[0], staff: parts[1], ics: pack.ics.text }
+        files: { clerk: parts[0], staff: parts[1] }   // v8: no calendar file to Drive (old .ics files there are left alone)
       });
     }).then(function () { toast('Finalized day saved to Google Drive and the District Day sheet.'); },
       function (err) { toast('Files downloaded, but Google publish failed (' + ((err && err.code) || 'error') + '). Check the Web App URL in Settings.'); });
+  }
+  /* ---------- v8 NotesPhotos: staff notes and photos under each meeting (read-only; added in the Office Hub phone app) ---------- */
+  var STAFF = {}, STAFF_TTL = 60000;
+  function npNorm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function npWhen(iso) { var t = Date.parse(iso || ''); return isFinite(t) ? new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' CT' : ''; }
+  function fillStaff(d, force) {
+    var backend = Store.backend && Store.backend();
+    if (!backend || typeof backend.staff !== 'function') { renderStaff(d, null); return; }
+    var c = STAFF[d.id];
+    if (c && c.data) renderStaff(d, c.data);
+    if (c && !force && (c.busy || Date.now() - c.at < STAFF_TTL)) return;
+    STAFF[d.id] = { at: Date.now(), data: c && c.data, busy: true };
+    backend.staff(d.id).then(function (j) {
+      STAFF[d.id] = { at: Date.now(), data: j };
+      if (itinId === d.id) renderStaff(d, j);
+    }, function () { STAFF[d.id] = { at: Date.now(), data: c && c.data }; });
+  }
+  function renderStaff(d, j) {
+    var st = $('#itin-status');
+    if (st) {
+      var cp = j && j.completed;
+      st.innerHTML = cp ? '<div class="np-status"><span class="badge ok">Completed</span> <span class="signed-note" style="margin:0">Completed by ' + h(cp.by || 'staff') + (cp.at ? ' \u00b7 ' + h(npWhen(cp.at)) : '') + '. Notes and photos are locked.</span> <button class="ghost" id="btn-reopen">Reopen day</button></div>' : '';
+    }
+    var mids = {}; $$('.np-panel[data-np-mid]').forEach(function (el) { var x = el.getAttribute('data-np-mid'); if (x) mids[x] = 1; });
+    $$('.np-panel[data-np-mid]').forEach(function (el) {
+      if (!j) { el.hidden = true; return; }
+      var mid = el.getAttribute('data-np-mid'), title = npNorm(el.getAttribute('data-np-title'));
+      var hit = function (x) { return (!!mid && x.meetingId === mid) || (!mids[x.meetingId] && !!title && npNorm(x.meetingTitle) === title); };   // by id; older notes by title
+      var notes = (j.notes || []).filter(hit).sort(function (a, b) { return String(a.savedAt) < String(b.savedAt) ? -1 : 1; });
+      var photos = (j.photos || []).filter(hit).sort(function (a, b) { return String(a.addedAt) < String(b.addedAt) ? -1 : 1; });
+      var head = '<div class="np-panel-head"><span class="np-h">Staff notes &amp; photos</span><span class="np-meta">' + (notes.length + photos.length ? notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' \u00b7 ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') : '') + (j.completed ? ' <span class="badge off">Locked</span>' : '') + '</span></div>';
+      var body = notes.map(function (n) { return '<div class="np-other-note"><div class="np-other-head"><b>' + h(n.staffName || n.name || 'Staff') + '</b><span>' + h(npWhen(n.savedAt)) + '</span></div><div class="np-other-text">' + h(n.text) + '</div></div>'; }).join('');
+      if (photos.length) body += '<div class="np-thumbs">' + photos.map(function (p) {
+        var cap = (p.staffName || p.name || 'Staff') + ' \u00b7 ' + npWhen(p.addedAt);
+        return '<button type="button" class="np-thumb" data-np-photo="' + h(p.photoId) + '" data-np-cap="' + h(cap) + '" title="' + h(cap) + '">' + (p.thumb ? '<img src="data:image/jpeg;base64,' + h(p.thumb) + '" alt="Staff photo">' : '<span class="np-none">Photo</span>') + '<span class="np-by">' + h(cap) + '</span></button>';
+      }).join('') + '</div>';
+      if (!notes.length && !photos.length) body = '<div class="np-none">No staff notes or photos yet. Staff add them in the Office Hub phone app.</div>';
+      el.innerHTML = head + body; el.hidden = false;
+    });
+  }
+  function viewStaffPhoto(id, cap) {
+    var backend = Store.backend && Store.backend(); if (!backend || !backend.photo) return;
+    var v = document.createElement('div'); v.className = 'np-viewer';
+    v.innerHTML = '<button type="button" class="np-vclose" aria-label="Close">\u2715</button><div class="np-vcap">Loading photo\u2026</div>';
+    v.addEventListener('click', function () { v.remove(); }); document.body.appendChild(v);
+    backend.photo(id).then(function (j) { v.innerHTML = '<button type="button" class="np-vclose" aria-label="Close">\u2715</button><img src="data:' + h(j.mime || 'image/jpeg') + ';base64,' + h(j.data) + '" alt="Staff photo"><div class="np-vcap">' + h(cap) + '</div>'; },
+      function () { v.innerHTML = '<div class="np-vcap">Couldn\u2019t load this photo. Try again.</div>'; });
+  }
+  function plannerUserName() {
+    var t = trelloCtx();
+    var fallback = settings().preparedBy || 'District Day planner';
+    if (!t || typeof t.member !== 'function') return Promise.resolve(fallback);
+    return Promise.resolve().then(function () { return t.member('fullName'); }).then(function (m) { return (m && m.fullName) || fallback; }, function () { return fallback; });
+  }
+  function reopenDay() {
+    var d = S.days[itinId], backend = Store.backend && Store.backend(); if (!d || !backend || !backend.reopen) return;
+    confirmDlg('Reopen this District Day? Staff can add and change notes and photos again, and the day returns to the phone list. The reopen is logged.', function () {
+      plannerUserName().then(function (who) { return backend.reopen({ dayId: d.id, staffName: who }); }).then(function () {
+        toast('Day reopened. It is back on staff phones.'); fillStaff(d, true);
+      }, function (e) { toast('Couldn\u2019t reopen (' + ((e && e.code) || 'error') + ').'); });
+    }, 'Reopen day');
+  }
+  document.addEventListener('click', function (e) {   // v8: click an "Approximate" badge to look the address up again
+    var r = e.target && e.target.closest && e.target.closest('[data-relocate]'); if (!r) return;
+    e.preventDefault(); e.stopPropagation(); relocateItem(r.getAttribute('data-relocate'));
+  }, true);
+  function relocateItem(id) {
+    var d = cur(); if (!d) return;
+    var m = (d.meetings || []).concat(d.breaks || [], d.charges || []).filter(function (x) { return x && x.id === id; })[0];
+    if (m) { m.geoAddr = ''; locate(m, true); }
   }
   function exposeApi() {
     window.DDP = {
@@ -1492,7 +1636,7 @@
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
-      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v7b-DragStops',
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v8-NotesPhotos', staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,

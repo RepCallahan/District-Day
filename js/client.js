@@ -3,7 +3,7 @@
    Board-button icons use the same absolute-URL pattern as Office Hub. */
 (function () {
   if (typeof TrelloPowerUp === 'undefined') return;
-  var ASSET_VERSION = '7b';
+  var ASSET_VERSION = '8';
   function baseUrl() {
     if (typeof window === 'undefined' || !window.location) return '';
     var path = (window.location.pathname || '/').split('?')[0].replace(/[^\/]*\.html$/i, '');

@@ -110,6 +110,7 @@
     DD_UNREACHABLE: 'Couldn’t reach District Day. Try again.', BAD_URL: 'Paste the District Day Web App link (it ends in /exec).',
     NOT_DISTRICT_DAY: 'That link is not the District Day script.', DD_KEY_TAKEN: 'District Day already has a phone link from an older setup. See the setup guide.',
     BAD_DATES: 'Pick a first and last day.', BAD_TIME: 'The end time must be after the start time and within your workday.', NO_WORKDAYS: 'None of those days are on your schedule (weekends and office holidays are skipped).',
+    NOT_ASSIGNED: 'This type of time off isn’t set up for you.', BAD_HOURS: 'Enter the hours you worked, like 2.5 (more than 0, up to 24, up to 3 decimals).', NO_WHAT: 'Say what you did.', NO_COMP: 'Comp time isn’t set up for you.',   // v18
     OVERLAP: 'This overlaps a request you already have.', NO_BALANCE: 'Not enough left for this request.', TOO_LONG: 'Requests can be up to one year long.',
     NO_TIMEOFF: 'Time Off isn’t set up in Office Hub yet.', CANT_CANCEL: 'This request can’t be cancelled anymore.', NOT_FOUND: 'Not found. Try again in a moment.',
     NOT_PENDING: 'That request was already decided. Pull to refresh to see it.', SELF_APPROVE: 'Another admin needs to approve your own request.',
@@ -416,10 +417,11 @@
     q.forEach(function (it) { if (known.indexOf(it.k) < 0) { it.retried = true; OUT.failed.push(it); } });
     failNote(null);
   }
-  function upcoming() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date >= t; }); }
-  function pastDays() { var t = today(); return ((S.feed && S.feed.days) || []).filter(function (d) { return d.date < t; }).reverse(); }
+  function feedDays() { return ((S.feed && S.feed.days) || []).filter(function (d) { return d && !d.completed; }); }   // v17: completed days leave the list
+  function upcoming() { var t = today(); return feedDays().filter(function (d) { return d.date >= t; }); }
+  function pastDays() { var t = today(); return feedDays().filter(function (d) { return d.date < t; }).reverse(); }
   function pickDefault() {
-    var up = upcoming(), all = (S.feed && S.feed.days) || [];
+    var up = upcoming(), all = feedDays();
     if (S.sel && all.some(function (d) { return d.id === S.sel; })) return S.sel;
     S.sel = up.length ? up[0].id : null; return S.sel;
   }
@@ -588,7 +590,7 @@
       else if (it.k === 'meeting') rows.push('<li class="k-meeting' + (it.arrived ? ' done' : '') + '"><div class="t">' + esc(fT(it.by)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || 'Meeting') + (it.arrived ? ' <span class="badge ok">Arrived ' + esc(stamp(it.arrived.at).replace(/^\w+ \d+, /, '')) + '</span>' : '') + '</div>' +
         '<div class="ts">' + esc(it.addr || '') + '</div>' + (it.wear ? '<div class="ts">Wear: ' + esc(it.wear) + '</div>' : '') + (it.desc ? '<div class="ts">' + esc(it.desc) + '</div>' : '') + (it.notes ? '<div class="ts"><b>Notes:</b> ' + esc(it.notes) + '</div>' : '') +
         (it.leaveBy != null ? '<div class="ts">Leave by ' + esc(fT(it.leaveBy)) + (it.departAt ? ' · done about ' + esc(fT(it.departAt)) : '') + '</div>' : '') +
-        '<div class="acts"><a class="btn small" href="' + esc(appleMaps(it.lat, it.lon, it.title, it.addr)) + '" target="_blank" rel="noopener">Navigate</a>' + (!it.arrived && isToday ? '<button type="button" class="btn small" data-act="arrive" data-key="' + it.key + '">I’ve arrived</button>' : '') + '</div></div></li>');
+        '<div class="acts"><a class="btn small" href="' + esc(appleMaps(it.lat, it.lon, it.title, it.addr)) + '" target="_blank" rel="noopener">Navigate</a>' + (!it.arrived && isToday ? '<button type="button" class="btn small" data-act="arrive" data-key="' + it.key + '">I’ve arrived</button>' : '') + npBtnHtml(d, it) + '</div></div></li>');
       else if (it.k === 'charge') rows.push('<li class="k-charge"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">⚡ Charge · ' + esc(it.title || 'DC fast charger') + '</div><div class="ts">' + esc(it.addr || '') + (it.mins ? ' · about ' + esc(fDur(it.mins)) : '') + '</div></div></li>');
       else if (it.k === 'break') rows.push('<li class="k-break"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || (it.type === 'lunch' ? 'Lunch' : 'Break')) + ' <span class="badge off">' + (it.type === 'lunch' ? 'Lunch' : 'Break') + '</span></div><div class="ts">' + esc([it.addr, it.dur ? fDur(it.dur) : '', it.notes].filter(Boolean).join(' · ')) + '</div></div></li>');
     });
@@ -620,8 +622,9 @@
     if (S.past) pills = pills.concat(past.slice(0, 10).map(function (d) { return '<button type="button" class="day-pill past' + (d.id === sel ? ' is-active' : '') + '" data-act="day" data-id="' + esc(d.id) + '"><b>' + esc(fShort(d.date)) + '</b><span>Past</span></button>'; }));
     if (past.length) pills.push('<button type="button" class="chip' + (S.past ? ' is-active' : '') + '" data-act="past" style="align-self:center">Past days</button>');
     if (pills.length) html += '<div class="day-pills">' + pills.join('') + '</div>';
-    var base = (S.feed.days || []).filter(function (d) { return d.id === sel; })[0];
+    var base = feedDays().filter(function (d) { return d.id === sel; })[0];
     if (!base) {
+      html += completedHtml();
       html += '<div class="card" style="text-align:center;padding:26px 18px"><h2 style="font-size:18px">No finalized day yet</h2><p class="empty">When the office clicks <b>Finalize</b> in the District Day planner, the day shows up here with leave-by times, the route and chargers. Drafts are never sent to phones.</p></div>';
       dropMap(); el.innerHTML = html; return;
     }
@@ -634,8 +637,10 @@
     html += '<div class="card map-card"><div class="map" id="day-map" role="img" aria-label="Route map"></div><div class="map-foot"><span id="map-note">' + esc(M.meetings.length + ' meeting' + (M.meetings.length === 1 ? '' : 's') + (d.vehicle === 'tesla' ? ' · Tesla' : ' · Gas car')) + '</span><span>Map: OpenFreeMap</span></div></div>';
     html += chargersHtml(d, M);
     html += timelineHtml(d, M);
+    html += completeHtml(d);   // v17
     html += '<p class="readonly-note">Read-only. Changes are made in the District Day planner on Trello and show here after the office finalizes again.</p>';
-    dropMap(); el.innerHTML = html;
+    html += completedHtml();   // v17 (admins)
+    dropMap(); el.innerHTML = html; loadStaff(d);
     var sw = $('#drive-sw'); if (sw) sw.addEventListener('change', function () { if (sw.checked) startDrive(); else stopDrive(true); });
     if (S.tab === 'day') drawMap(d, M);
   }
@@ -775,10 +780,10 @@
   /* ---------- Time Off tab ---------- */
   var ST = { pending: ['pend', 'Pending'], approved: ['ok', 'Approved'], rejected: ['off', 'Not approved'], denied: ['off', 'Not approved'], cancelled: ['off', 'Cancelled'] };
   function reqWhen(r) { return r.mode === 'custom' ? fShort(r.start) + ' · ' + fHM(r.from) + '–' + fHM(r.to) : fRange(r.start, r.end); }
-  function reqAmount(r) { return r.mode === 'custom' ? num(r.hours) + ' hr' : dy(r.days); }
+  function reqAmount(r) { return r.mh != null ? hrsT(r.mh) : r.mode === 'custom' ? num(r.hours) + ' hr' : dy(r.days); }   // v18: hours
   function reqRow(r) {
-    var s = ST[r.status] || ['off', r.status];
-    var sub = [reqAmount(r), r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : ''].filter(Boolean).join(' · ');
+    var s = r.deleted ? ['off', 'Deleted'] : (ST[r.status] || ['off', r.status]);   // v18
+    var sub = [reqAmount(r), r.deleted ? 'deleted by the office' : r.edited ? 'changed by the office' : '', r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : ''].filter(Boolean).join(' · ');
     return '<li><div class="row-main"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(sub) + '</div>' +
       (r.reason ? '<div class="row-sub">“' + esc(r.reason) + '”</div>' : '') + (r.note && r.status !== 'cancelled' ? '<div class="row-sub"><b>Note:</b> ' + esc(r.note) + '</div>' : '') +
       (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') +
@@ -787,7 +792,7 @@
   /* v11: admin-only time off policies. The office script (Phone Addon v12) leaves them out of a staff member's list and rejects them
      server-side; this filter also hides any that arrive marked adminOnly. Older scripts send no adminOnly, so nothing changes until then. */
   function phoneIsAdmin() { var to = S.to || {}; return !!(to.canDecide || (S.me && S.me.admin)); }
-  function reqPolsOf(to) { return ((to && to.policies) || []).filter(function (p) { return !(p && p.adminOnly) || phoneIsAdmin(); }); }
+  function reqPolsOf(to) { return ((to && to.policies) || []).filter(function (p) { return (!(p && p.adminOnly) || phoneIsAdmin()) && !(p && p.forMe === false); }); }   // v18: + only policies given to you
   /* v12: read-only work schedule with hours per weekday (from Phone Addon v13) */
   var PH_WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   function schedPlanText(p, hours) {
@@ -798,13 +803,20 @@
     return dl + ' · ' + num(hours || 8) + ' hrs/day' + (parts.length ? ' · ' + parts.join(', ') + ' in office' : '');
   }
   function schedCardHtml(to) {
-    var sc = to && to.schedule; if (!sc) return '';
+    var sc = to && to.schedule; if (!sc || sc.always) return '';   // v18: No set schedule: no work schedule card
     var h = '<div class="card sched-card"><div class="card-head"><h2>Your work schedule</h2></div><p class="sched-line">' + esc(schedPlanText(sc, sc.hours)) + '</p>';
     if (sc.next && sc.next.from) h += '<p class="sched-line"><b>Starting ' + esc(fShort(sc.next.from)) + ':</b> ' + esc(schedPlanText(sc.next, sc.next.hours)) + '</p>';
     return h + '</div>';
   }
   function balCard(p) {
     var b = p.balance || {};
+    if (b.mh) {   // v18: hours from Phone Addon v20; pending is shown, not taken off
+      var m = b.mh;
+      if (m.none) return '<div class="bal"><div class="n">' + esc(mhS(m.used || 0)) + '<small> hrs used</small></div><div class="l">' + esc(p.name) + '</div><div class="s">No limit' + (m.pend ? ' · ' + esc(hrsT(m.pend)) + ' pending' : '') + '</div></div>';
+      var sx = [hrsT(m.used) + ' used' + (m.mode === 'limit' && m.hasLimit ? ' of ' + hrsT(m.allow) : '')];
+      if (m.earn) sx.push(hrsT(m.earn) + ' earned'); if (m.pend) sx.push(hrsT(m.pend) + ' pending'); if (m.epend) sx.push(hrsT(m.epend) + ' earned, waiting');
+      return '<div class="bal' + (m.remaining < 0 ? ' neg' : '') + '"><div class="n">' + esc(mhS(m.remaining)) + '<small> hrs left</small></div><div class="l">' + esc(p.name) + '</div><div class="s">' + esc(sx.join(' · ')) + '</div></div>';
+    }
     if (b.none || p.limit == null) return '<div class="bal"><div class="n">' + esc(num(b.used || 0)) + '<small> used</small></div><div class="l">' + esc(p.name) + '</div><div class="s">No limit' + (b.pend ? ' · ' + esc(dy(b.pend)) + ' pending' : '') + '</div></div>';
     var left = b.remaining - (b.pend || 0);
     return '<div class="bal' + (left < 0 ? ' neg' : '') + '"><div class="n">' + esc(num(left)) + '<small> left</small></div><div class="l">' + esc(p.name) + '</div><div class="s">' + esc(num(b.used)) + ' used of ' + esc(num(b.allow)) + (b.pend ? ' · ' + esc(num(b.pend)) + ' pending' : '') + '</div></div>';
@@ -818,10 +830,11 @@
     if (!to.ready) { el.innerHTML = html + '<div class="card"><p class="empty">This phone isn’t linked to a staff member. Ask the office for a new pairing code.</p></div>'; return; }
     html += '<button type="button" class="btn primary block" data-act="new-req"' + (S.offline ? ' disabled' : '') + '>Request time off</button>';
     if (to.canOverride) html += '<button type="button" class="btn block" data-act="override-req"' + (S.offline ? ' disabled' : '') + '>Add time off for staff</button>';
-    if (to.canDecide) html += pendingCard(to.pending || []);
-    setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length);
+    if (to.canDecide) html += pendingCard(to.pending || []) + compPendHtml(to);   // v18: + comp time to approve
+    setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length + (((to.comp || {}).pending) || []).filter(function (c) { return c.canDecide; }).length);
     var pols = reqPolsOf(to);
     if (pols.length) html += '<div class="bal-grid">' + pols.map(balCard).join('') + '</div>';
+    html += compCardHtml(to);   // v18
     var t = today(), reqs = to.requests || [];
     var open = reqs.filter(function (r) { return (r.status === 'pending' || r.status === 'approved') && r.end >= t; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
     var hist = reqs.filter(function (r) { return open.indexOf(r) < 0; });
@@ -835,12 +848,91 @@
     html += '<p class="readonly-note">' + (to.canDecide ? 'You can approve or reject here or in Office Hub on Trello. The same emails go out either way.' : to.isApprover ? 'Approve requests in Office Hub on Trello or from the calendar.' : 'Requests go to the office for approval. You’ll get an email when they’re decided.') + '</p>';
     el.innerHTML = html;
   }
+  /* ---------- v18: hours (exact, from Phone Addon v20), comp time earned, and admin comp approvals. Adds only. ---------- */
+  function mhS(mh) { mh = Math.round(+mh || 0); var a = Math.abs(mh), i = Math.floor(a / 1000), f = a % 1000; return (mh < 0 ? '-' : '') + i + (f ? '.' + String(1000 + f).slice(1).replace(/0+$/, '') : ''); }
+  function hrsT(mh) { return mhS(mh) + (Math.abs(Math.round(+mh || 0)) === 1000 ? ' hr' : ' hrs'); }
+  function mhIn(v) { var m = /^\s*(\d{1,6})(?:\.(\d{1,3})?)?\s*$/.exec(String(v == null ? '' : v)) || /^\s*()\.(\d{1,3})\s*$/.exec(String(v == null ? '' : v)); return m ? (+(m[1] || 0)) * 1000 + (+(((m[2] || '') + '000').slice(0, 3))) : null; }
+  var CST = { pending: ['pend', 'Waiting'], approved: ['ok', 'Approved'], rejected: ['off', 'Not approved'], cancelled: ['off', 'Cancelled'] };
+  function compRow(c, admin) {
+    var s = CST[c.status] || ['off', c.status];
+    var sub = [c.status === 'approved' && c.added ? 'added by ' + (c.decidedBy || 'the office') : c.status !== 'pending' && c.decidedBy ? 'by ' + c.decidedBy : '', c.submitted && !c.added ? 'sent ' + stamp(c.submitted) : ''].filter(Boolean).join(' · ');
+    return '<li><div class="row-main"><div class="row-title">' + (admin ? esc(c.name) + ' · ' : '') + esc(hrsT(c.mh)) + ' · ' + esc(fShort(c.date)) + '</div>' +
+      (c.what ? '<div class="row-sub">“' + esc(c.what) + '”</div>' : '') + (sub ? '<div class="row-sub">' + esc(sub) + '</div>' : '') +
+      (c.note && c.status !== 'pending' ? '<div class="row-sub"><b>Note:</b> ' + esc(c.note) + '</div>' : '') +
+      (!admin && c.status === 'pending' ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="comp-cancel" data-id="' + esc(c.id) + '"' + (S.offline ? ' disabled' : '') + '>Cancel</button></div>' : '') +
+      (admin ? (c.canDecide ? '<div class="decide-btns"><button type="button" class="btn small primary" data-act="comp-decide" data-kind="approve" data-id="' + esc(c.id) + '"' + (S.offline ? ' disabled' : '') + '>Approve</button><button type="button" class="btn small warn" data-act="comp-decide" data-kind="reject" data-id="' + esc(c.id) + '"' + (S.offline ? ' disabled' : '') + '>Reject</button></div>'
+        : '<div class="row-sub"><i>Another admin needs to approve your own comp time.</i></div>') : '') +
+      '</div>' + (admin ? '' : '<div class="row-side"><span class="badge ' + s[0] + '">' + esc(s[1]) + '</span></div>') + '</li>';
+  }
+  function compCardHtml(to) {
+    var c = to && to.comp; if (!c || !(c.canSend || (c.mine || []).length)) return '';
+    var waiting = (c.mine || []).filter(function (x) { return x.status === 'pending'; }).length;
+    var h = '<div class="card"><div class="card-head"><h2>Comp time earned</h2>' + (waiting ? '<span class="badge pend">' + waiting + ' waiting</span>' : '') + '</div>';
+    if (c.canSend) h += '<p class="muted" style="margin:0 0 10px;font-size:13.5px">Worked extra hours? Send them to the office. Once approved, they are added to your ' + esc(c.polName || 'Comp Time') + '.</p>' +
+      '<button type="button" class="btn block" data-act="comp-new"' + (S.offline ? ' disabled' : '') + '>Log comp time earned</button>';
+    var mine = c.mine || [];
+    h += mine.length ? '<ul class="rows">' + mine.slice(0, 15).map(function (x) { return compRow(x, false); }).join('') + '</ul>' : '<p class="empty">No comp time sent yet.</p>';
+    return h + '</div>';
+  }
+  function compPendHtml(to) {
+    var list = (to && to.comp && to.comp.pending) || []; if (!list.length) return '';
+    var open = list.filter(function (x) { return x.canDecide; }).length;
+    return '<div class="card decide-card"><div class="card-head"><h2>Comp time to approve</h2>' + (open ? '<span class="badge pend">' + open + ' waiting</span>' : '') + '</div>' +
+      '<ul class="rows">' + list.map(function (x) { return compRow(x, true).replace('<li>', '<li class="pend-item">'); }).join('') + '</ul></div>';
+  }
+  function compNew() {
+    var c = (S.to || {}).comp || {}; if (!c.canSend) { toast(MSG.NO_COMP, true); return; }
+    openSheet('Comp time earned',
+      '<form class="req" id="cp-form" novalidate>' +
+      '<div class="f2"><div class="f"><label for="cp-hrs">Hours</label><input id="cp-hrs" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.5"></div><div class="f"><label for="cp-date">Date worked</label><input id="cp-date" type="date" value="' + today() + '"></div></div>' +
+      '<div class="f"><label for="cp-what">What you did</label><textarea id="cp-what" maxlength="500" placeholder="e.g. Evening town hall in Merrill"></textarea></div>' +
+      '<div class="summary" id="cp-sum">An admin approves it, then the hours are added to your ' + esc(c.polName || 'Comp Time') + '.</div><p class="form-error" id="cp-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="cp-go">Send for approval</button></form>');
+    var f = $('#cp-form');
+    f.addEventListener('input', function () { var mh = mhIn($('#cp-hrs').value); $('#cp-sum').textContent = mh > 0 ? hrsT(mh) + ' on ' + fShort($('#cp-date').value || today()) + ' · needs approval' : 'An admin approves it, then the hours are added to your ' + (c.polName || 'Comp Time') + '.'; });
+    f.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var mh = mhIn($('#cp-hrs').value), d = $('#cp-date').value, what = $('#cp-what').value.trim();
+      if (!(mh > 0) || mh > 24000) { $('#cp-err').textContent = MSG.BAD_HOURS; return; }
+      if (!d) { $('#cp-err').textContent = 'Pick the date you worked.'; return; }
+      if (!what) { $('#cp-err').textContent = MSG.NO_WHAT; return; }
+      var btn = $('#cp-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#cp-err').textContent = '';
+      A.call({ a: 'to.comp', req: { hours: $('#cp-hrs').value.trim(), date: d, what: what } }).then(function () {
+        closeSheet(); toast('Comp time sent for approval: ' + hrsT(mh) + '.'); return refresh(false);
+      }, function (er) { btn.disabled = false; btn.textContent = 'Send for approval'; $('#cp-err').textContent = msg(er); });
+    });
+  }
+  function compCancel(id) {
+    var c = ((((S.to || {}).comp || {}).mine) || []).filter(function (x) { return x.id === id; })[0]; if (!c) return;
+    openSheet('Cancel comp time?', '<div class="card"><div class="row-title">' + esc(hrsT(c.mh)) + ' · ' + esc(fShort(c.date)) + '</div>' + (c.what ? '<div class="row-sub">“' + esc(c.what) + '”</div>' : '') + '</div>' +
+      '<p class="form-error" id="cc-err"></p><button type="button" class="btn warn block" id="cc-go">Cancel entry</button><button type="button" class="btn block" data-close-sheet>Keep it</button>');
+    $('#cc-go').addEventListener('click', function () {
+      var b = $('#cc-go'); b.disabled = true;
+      A.call({ a: 'to.compcancel', id: id }).then(function () { closeSheet(); toast('Comp time entry cancelled.'); return refresh(false); }, function (e) { b.disabled = false; $('#cc-err').textContent = msg(e); });
+    });
+  }
+  function compDecide(id, kind) {
+    var c = ((((S.to || {}).comp || {}).pending) || []).filter(function (x) { return x.id === id; })[0]; if (!c) return;
+    var ok = kind === 'approve';
+    openSheet(ok ? 'Approve comp time' : 'Reject comp time',
+      '<div class="card"><div class="row-title">' + esc(c.name) + '</div><div class="row-sub">' + esc(hrsT(c.mh)) + ' · ' + esc(fShort(c.date)) + '</div>' + (c.what ? '<div class="row-sub">“' + esc(c.what) + '”</div>' : '') + '</div>' +
+      '<div class="f"><label for="cd2-note">Note to ' + esc(firstName(c.name) || 'them') + ' (optional)</label><textarea id="cd2-note" maxlength="1000"></textarea></div>' +
+      '<p class="muted" style="margin:0;font-size:13px">' + (ok ? 'The hours are added to their comp time. ' : '') + 'They get the usual email and phone notification.</p><p class="form-error" id="cd2-err" role="alert"></p>' +
+      '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="cd2-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
+    $('#cd2-go').addEventListener('click', function () {
+      var b = $('#cd2-go'); b.disabled = true;
+      A.call({ a: 'to.compdecide', id: id, kind: kind, note: $('#cd2-note').value.trim() }).then(function (j) {
+        closeSheet(); var m = (j && j.mail) || {};
+        toast(m.error ? (ok ? 'Approved' : 'Rejected') + ', but the email could not be sent (' + m.error + ').' : (ok ? 'Approved.' : 'Rejected.'), !!m.error); return refresh(false);
+      }, function (e) { b.disabled = false; $('#cd2-err').textContent = msg(e); });
+    });
+  }
   function workdayCount(start, end) {
     var to = S.to || {}, sc = to.schedule || { days: [1, 2, 3, 4, 5], hours: 8 }, closed = {};
     (to.closedDays || []).forEach(function (d) { closed[d] = 1; });
     if (!start || !end || end < start) return 0;
     var n = 0, d = start, guard = 0;
-    while (d <= end && guard++ < 400) { var dd = sc.next && sc.next.from && d >= sc.next.from && Array.isArray(sc.next.days) ? sc.next.days : sc.days; if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }   // v12
+    while (d <= end && guard++ < 400) { var dd = sc.next && sc.next.from && d >= sc.next.from && Array.isArray(sc.next.days) ? sc.next.days : sc.days; if (dd.indexOf(pd(d).getDay()) >= 0 && (!closed[d] || sc.always)) n++; d = addDays(d, 1); }   // v12, v18
     return n;
   }
   /* v12: hours per weekday. Same rules as the Trello Office Hub v28 / Phone Addon v13:
@@ -854,7 +946,7 @@
     if (!start || !end || end < start) return 0;
     while (d <= end && g++ < 400) {
       var dd = planAt12(sc, d).days || [1, 2, 3, 4, 5];
-      if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) {
+      if (dd.indexOf(pd(d).getDay()) >= 0 && (!closed[d] || sc.always)) {   // v18
         var w = winAt12(sc, d);
         if (!custom) sum += w ? (tm12(w.to) - tm12(w.from)) / 60 : full;
         else { var f = tm12(from), t = tm12(to); if (w) { f = Math.max(f, tm12(w.from)); t = Math.min(t, tm12(w.to)); } sum += Math.max(0, t - f) / 60; }
@@ -867,7 +959,7 @@
     var to_ = S.to || {}, closed = {}; (to_.closedDays || []).forEach(function (x) { closed[x] = 1; });
     if (!start || !end || end < start) return 0;
     var n = 0, d = start, g = 0;
-    while (d <= end && g++ < 400) { var dd = planAt12(sc, d).days || [1, 2, 3, 4, 5]; if (dd.indexOf(pd(d).getDay()) >= 0 && !closed[d]) n++; d = addDays(d, 1); }
+    while (d <= end && g++ < 400) { var dd = planAt12(sc, d).days || [1, 2, 3, 4, 5]; if (dd.indexOf(pd(d).getDay()) >= 0 && (!closed[d] || sc.always)) n++; d = addDays(d, 1); }   // v18
     return n;
   }
   function outsideSched12(sc, d, from, to) { var w = winAt12(sc, d); return !!w && (tm12(from) < tm12(w.from) || tm12(to) > tm12(w.to)); }
@@ -1001,9 +1093,9 @@
     var h = '<div class="card decide-card"><div class="card-head"><h2>Needs your decision</h2>' + (open ? '<span class="badge pend">' + open + ' waiting</span>' : '') + '</div>';
     if (!list.length) return h + '<p class="empty">No requests are waiting.</p></div>';
     return h + '<ul class="rows">' + list.map(function (p) {
-      var amt = p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days), when = reqWhen(p);
+      var amt = p.mh != null ? hrsT(p.mh) : p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days), when = reqWhen(p);   // v18
       var extra = [];
-      if (p.left != null) extra.push(num(p.left) + ' ' + p.polName.toLowerCase() + ' left now');
+      if (p.leftMh != null) extra.push(hrsT(p.leftMh) + ' ' + p.polName.toLowerCase() + ' left now'); else if (p.left != null) extra.push(num(p.left) + ' ' + p.polName.toLowerCase() + ' left now');   // v18
       if (p.alsoOut && p.alsoOut.length) extra.push('Also out: ' + p.alsoOut.join(', '));
       return '<li class="pend-item"><div class="row-main"><div class="row-title">' + esc(p.name) + (p.mine ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div>' +
         '<div class="row-sub">' + esc(p.polName) + ' · ' + esc(when) + ' · ' + esc(amt) + '</div>' +
@@ -1017,7 +1109,7 @@
   function openDecide(id, kind) {
     var p = (((S.to || {}).pending) || []).filter(function (x) { return x.id === id; })[0]; if (!p) return;
     var ok = kind === 'approve';
-    var amt = p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days);
+    var amt = p.mh != null ? hrsT(p.mh) : p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days);   // v18
     openSheet(ok ? 'Approve request' : 'Reject request',
       '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + (ok ? covPhone(p) : '') + '</div>' +
       '<div class="f"><label for="dc-note">Note to ' + esc(firstName(p.name) || 'them') + ' (optional)</label><textarea id="dc-note" maxlength="2000" placeholder="' + (ok ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>' +
@@ -1478,11 +1570,11 @@
         var a = /^(\d\d):(\d\d)/.exec($('#rq-from').value), b = /^(\d\d):(\d\d)/.exec($('#rq-to').value);
         var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
         var inH = n ? schedHours12(sc, s, s, true, $('#rq-from').value, $('#rq-to').value) : 0;   // v12
-        txt = n ? num(inH) + ' hr on ' + fShort(s) : 'That day isn’t on your schedule.'; warn = !n || hrs <= 0;
-        if (n && hrs > 0) txt += ' (' + dy(inH / (sc.hours || 8)) + ')';
+        txt = n ? hrsT(Math.round(inH * 1000)) + ' on ' + fShort(s) : 'That day isn’t on your schedule.'; warn = !n || hrs <= 0;   // v18: hours
         if (n && outsideSched12(sc, s, $('#rq-from').value, $('#rq-to').value)) { var w12 = winAt12(sc, s); txt = 'Those hours are outside your office hours that day (' + fHM(w12.from) + ' – ' + fHM(w12.to) + ').'; warn = true; }
-      } else { var fd12 = n ? schedHours12(sc, s, e, false) / (sc.hours || 8) : 0; txt = n ? dy(fd12) + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ', weekends and closed days skipped)' : 'None of those days are on your schedule.'; warn = !n; }
-      if (p && p.limit != null && p.balance && !p.balance.none) {
+      } else { var fd12 = n ? schedHours12(sc, s, e, false) / (sc.hours || 8) : 0; txt = n ? hrsT(Math.round(schedHours12(sc, s, e, false) * 1000)) + ' (' + n + ' day' + (n === 1 ? '' : 's') + (sc.always ? ')' : ', weekends and closed days skipped)') : 'None of those days are on your schedule.'; warn = !n; }   // v18: hours
+      if (p && p.balance && p.balance.mh && !p.balance.mh.none) txt += ' · ' + hrsT(p.balance.mh.remaining) + ' left now';   // v18
+      else if (p && p.limit != null && p.balance && !p.balance.none) {
         var left = p.balance.remaining - (p.balance.pend || 0);
         txt += ' · ' + num(left) + ' left';
       }
@@ -1502,7 +1594,7 @@
       }, function (er) {
         btn.disabled = false; btn.textContent = 'Send request';
         $('#rq-err').textContent = er.code === 'NOTICE' ? (er.policy || 'This type') + ' needs ' + er.notice + ' day' + (er.notice === 1 ? '' : 's') + ' notice.' :
-          er.code === 'MAX_RUN' ? (er.policy || 'This type') + ' can be at most ' + dy(er.maxRun) + ' at a time.' :
+          er.code === 'MAX_RUN' ? (er.policy || 'This type') + ' can be at most ' + (er.maxRunMh != null ? hrsT(er.maxRunMh) : dy(er.maxRun)) + ' at a time.' :
           er.code === 'OVERLAP' ? MSG.OVERLAP + ' (' + fRange(er.start, er.end) + ')' : er.code === 'ADMIN_ONLY' ? 'This type is only for admins.' : msg(er);
       });
     });
@@ -1524,6 +1616,12 @@
       '<div class="summary" id="ov-sum"></div><p class="form-error" id="ov-err" role="alert"></p>' +
       '<button type="submit" class="btn primary block" id="ov-go">Add and approve</button></form>');
     var f = $('#ov-form');
+    function fillOvPol() {   // v18: only the policies given to the chosen staff member
+      var id = $('#ov-emp').value, cur = $('#ov-pol').value, list = pols.filter(function (p) { return !Array.isArray(p.assignees) || p.assignees.indexOf(id) >= 0; });
+      $('#ov-pol').innerHTML = list.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc(p.name) + '</option>'; }).join('');
+      if (list.some(function (p) { return p.id === cur; })) $('#ov-pol').value = cur;
+    }
+    $('#ov-emp').addEventListener('change', fillOvPol); fillOvPol();
     function mode() { var c = $('input[name="ovm"]:checked', f); return c ? c.value : 'full'; }
     function empOf() { var id = $('#ov-emp').value; return staff.filter(function (p) { return p.emp === id; })[0] || { name: 'them' }; }
     function pol() { var id = $('#ov-pol').value; return pols.filter(function (p) { return p.id === id; })[0]; }
@@ -1539,12 +1637,12 @@
         var a = /^(\d\d):(\d\d)/.exec($('#ov-from').value), b = /^(\d\d):(\d\d)/.exec($('#ov-to').value);
         var hrs = a && b ? ((+b[1] * 60 + +b[2]) - (+a[1] * 60 + +a[2])) / 60 : 0;
         var inO = n ? schedHours12(scO, s, s, true, $('#ov-from').value, $('#ov-to').value) : 0;
-        txt = n ? num(inO) + ' hr on ' + fShort(s) + ' for ' + name : 'That day isn’t on ' + name + '’s schedule.';
+        txt = n ? hrsT(Math.round(inO * 1000)) + ' on ' + fShort(s) + ' for ' + name : 'That day isn’t on ' + name + '’s schedule.';   // v18
         warn = !n || hrs <= 0;
         if (n && outsideSched12(scO, s, $('#ov-from').value, $('#ov-to').value)) { var wO = winAt12(scO, s); txt = 'Those hours are outside ' + name + '’s office hours that day (' + fHM(wO.from) + ' – ' + fHM(wO.to) + ').'; warn = true; }
       } else {
         var fdO = n ? schedHours12(scO, s, e, false) / (+scO.hours > 0 ? +scO.hours : (sc.hours || 8)) : 0;
-        txt = n ? dy(fdO) + ' for ' + name + ' (' + n + ' workday' + (n === 1 ? '' : 's') + ')' : 'None of those days are on ' + name + '’s schedule.';
+        txt = n ? hrsT(Math.round(schedHours12(scO, s, e, false) * 1000)) + ' for ' + name + ' (' + n + ' day' + (n === 1 ? '' : 's') + ')' : 'None of those days are on ' + name + '’s schedule.';   // v18
         warn = !n;
       }
       if (p && p.limit != null && p.balance && !p.balance.none && n) txt += ' · still counts against their balance';
@@ -1905,6 +2003,190 @@
     setTimeout(function () { var row = document.querySelector('[data-ann="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]'); if (row) row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 60);
   }
 
+  /* ---------- v17 NotesPhotos + CompleteDay: each staff member's own notes and photos on a meeting; Complete day ----------
+     Notes and photos are kept by the office (District Day sheet + Drive) through the Office Hub script. You edit only your own
+     notes and remove only your own photos. Every save is kept. A completed day is locked and leaves this list. */
+  S.staff = S.staff || {}; var NP = { day: null, key: null, confirm: null, busy: 0, cd: false, ro: null };
+  function npHit(x, it) { return (it.id && x.meetingId === it.id) || (!x.meetingId && x.meetingTitle && x.meetingTitle === it.title); }
+  function npCount(dayId, it) {
+    var j = S.staff[dayId]; if (!j || !j.data) return 0;
+    return (j.data.notes || []).filter(function (n) { return npHit(n, it); }).length + (j.data.photos || []).filter(function (p) { return npHit(p, it); }).length;
+  }
+  function npBtnHtml(d, it) {
+    if (!it.id) return '';
+    var n = npCount(d.id, it);
+    return '<button type="button" class="btn small np-btn" data-act="np-open" data-key="' + esc(it.key) + '">Notes &amp; photos<span class="np-count" data-np-count="' + esc(it.key) + '"' + (n ? '' : ' hidden') + '>' + n + '</span></button>';
+  }
+  function npCounts(d) {
+    if (!d) return; var M = dayModel(d);
+    M.meetings.forEach(function (it) { var el = document.querySelector('[data-np-count="' + it.key + '"]'); if (!el) return; var n = npCount(d.id, it); el.hidden = !n; el.textContent = n; });
+  }
+  function loadStaff(d, force) {
+    if (!d || !A.getSession() || S.offline) return Promise.resolve(null);
+    var c = S.staff[d.id];
+    if (c && !force && (c.busy || Date.now() - c.at < 60000)) return Promise.resolve(c.data);
+    S.staff[d.id] = { at: Date.now(), data: c && c.data, busy: true };
+    return A.call({ a: 'dd.staff', dayId: d.id }).then(function (j) {
+      S.staff[d.id] = { at: Date.now(), data: j };
+      if (S.sel === d.id) npCounts(currentDay());
+      if (NP.day === d.id && !$('#sheet-wrap').hidden) npRender();
+      return j;
+    }, function () { S.staff[d.id] = { at: Date.now(), data: c && c.data }; return null; });
+  }
+  function npMeeting() {
+    var d = currentDay(); if (!d || d.id !== NP.day) return null;
+    return dayModel(d).meetings.filter(function (m) { return m.key === NP.key; })[0] || null;
+  }
+  function npOpen(key) {
+    var d = currentDay(); if (!d) return;
+    NP.day = d.id; NP.key = key; NP.confirm = null;
+    var it = npMeeting(); if (!it) return;
+    openSheet(it.title || 'Meeting', ''); $('#sheet-body').classList.add('np-sheet'); npRender();
+    loadStaff(d, true);
+  }
+  function npWhen(iso) { return iso ? stamp(iso).replace(/^\w+ \d+, /, '') : ''; }
+  function npRender() {
+    var it = npMeeting(), body = $('#sheet-body'); if (!it || !body) return;
+    var d = currentDay(), c = S.staff[d.id], j = (c && c.data) || null, locked = !!(j && j.completed);
+    var notes = j ? (j.notes || []).filter(function (n) { return npHit(n, it); }) : [];
+    var mine = notes.filter(function (n) { return n.mine; }).sort(function (a, b) { return String(a.savedAt) < String(b.savedAt) ? 1 : -1; })[0] || null;
+    var others = notes.filter(function (n) { return !n.mine; }).sort(function (a, b) { return String(a.savedAt) < String(b.savedAt) ? -1 : 1; });
+    var photos = j ? (j.photos || []).filter(function (p) { return npHit(p, it); }).sort(function (a, b) { return String(a.addedAt) < String(b.addedAt) ? -1 : 1; }) : [];
+    var draft = $('#np-text') ? $('#np-text').value : null;
+    var html = '<p class="np-sub">' + esc([fShort(d.date), it.by != null ? 'Arrive by ' + fT(it.by) : '', it.addr || ''].filter(Boolean).join(' · ')) + '</p>';
+    if (locked) html += '<p class="np-locked"><span class="badge off">Completed</span> This day was completed' + (j.completed.by ? ' by ' + esc(j.completed.by) : '') + '. Notes and photos are locked.</p>';
+    if (!j) html += '<p class="np-meta">' + (S.offline ? 'Notes and photos need a connection.' : 'Loading notes and photos…') + '</p>';
+    else if (locked) html += '<div><label class="np-label">Your notes</label>' + (mine ? '<div class="np-other-note"><div class="np-other-text">' + esc(mine.text) + '</div></div>' : '<p class="np-meta" style="margin:0">No notes from you.</p>') + '</div>';
+    else html += '<div><label class="np-label" for="np-text">Your notes</label><textarea class="np-text" id="np-text" placeholder="Type your notes from this meeting">' + esc(draft != null ? draft : (mine ? mine.text : '')) + '</textarea>' +
+      '<div class="np-row"><span class="np-meta" id="np-meta">' + (mine ? 'Saved · ' + esc(npWhen(mine.savedAt)) : 'Not saved yet') + '</span><button type="button" class="btn primary" data-act="np-save">Save</button></div></div>';
+    if (j) {
+      html += '<div class="np-sec"><label class="np-label">Notes from other staff</label>' + (others.length ? others.map(function (o) {
+        return '<div class="np-other-note"><div class="np-other-head"><b>' + esc(o.name || 'Staff') + '</b><span>' + esc(npWhen(o.savedAt)) + '</span></div><div class="np-other-text">' + esc(o.text) + '</div></div>';
+      }).join('') : '<p class="np-meta" style="margin:0">No notes from other staff yet.</p>') + '</div>';
+      var conf = NP.confirm && photos.filter(function (p) { return p.photoId === NP.confirm && p.mine; })[0];
+      html += '<div class="np-sec"><label class="np-label">Photos</label>' +
+        (conf ? '<div class="np-confirm" role="alertdialog" aria-label="Remove photo"><div class="np-confirm-row">' + (conf.thumb ? '<img src="data:image/jpeg;base64,' + esc(conf.thumb) + '" alt="">' : '') + '<div><b>Remove your photo?</b><span>It will be removed from this meeting for everyone.</span></div></div>' +
+          '<div class="np-confirm-acts"><button type="button" class="btn small" data-act="np-cancel">Cancel</button><button type="button" class="btn small warn" data-act="np-confirm">Remove photo</button></div></div>' : '') +
+        (photos.length || NP.busy ? '<div class="np-thumbs">' + photos.map(function (p) {
+          var cap = (p.name || 'Staff') + ' · ' + npWhen(p.addedAt);
+          return '<div class="np-thumbwrap"><button type="button" class="np-thumb" data-act="np-view" data-id="' + esc(p.photoId) + '" data-cap="' + esc(cap) + '">' + (p.thumb ? '<img src="data:image/jpeg;base64,' + esc(p.thumb) + '" alt="Meeting photo">' : '') + '<span class="np-by">' + esc(cap) + '</span></button>' +
+            (p.mine && !locked ? '<button type="button" class="np-remove" data-act="np-rm" data-id="' + esc(p.photoId) + '" aria-label="Remove your photo">Remove</button>' : '') + '</div>';
+        }).join('') + (NP.busy ? '<div class="np-thumbwrap"><div class="np-thumb np-uploading"><span class="np-by">Adding…</span></div></div>' : '') + '</div>' : '<p class="np-meta" style="margin:0 0 10px">No photos yet.</p>') +
+        (locked ? '' : '<button type="button" class="btn block np-add" data-act="np-add">Add photo</button><input type="file" id="np-file" accept="image/*" multiple hidden>' +
+          '<p class="np-hint">Take a photo or choose from your library. You can remove photos you added.</p>') + '</div>';
+    }
+    body.innerHTML = html;
+  }
+  function npErr(e, what) {
+    var c = e && e.code;
+    toast(c === 'DAY_COMPLETED' ? 'This day was completed. Notes and photos are locked.' : c === 'NOT_YOURS' ? 'You can remove only photos you added.' : c === 'TOO_BIG' ? 'That photo is too large.' : (S.offline || c === 'OFFLINE' || c === 'TIMEOUT') ? 'No connection. ' + what + ' wasn’t saved. Try again.' : 'Couldn’t save. Try again.', true);
+    if (c === 'DAY_COMPLETED') loadStaff(currentDay(), true);
+  }
+  function npSave() {
+    var it = npMeeting(), t = $('#np-text'); if (!it || !t) return;
+    var d = currentDay(), text = t.value, meta = $('#np-meta');
+    if (meta) { meta.textContent = 'Saving…'; meta.classList.remove('ok'); }
+    A.call({ a: 'dd.note', dayId: d.id, meetingId: it.id, meetingTitle: it.title || '', text: text }).then(function (r) {
+      var c = S.staff[d.id] || (S.staff[d.id] = { at: Date.now(), data: { notes: [], photos: [] } }), j = c.data || (c.data = { notes: [], photos: [] });
+      j.notes = (j.notes || []).filter(function (n) { return !(n.mine && npHit(n, it)); });
+      if (text) j.notes.push({ meetingId: it.id, meetingTitle: it.title, name: (S.me && S.me.name) || '', text: text, savedAt: r.savedAt || new Date().toISOString(), mine: true });
+      var m2 = $('#np-meta'); if (m2) { m2.textContent = 'Saved · ' + npWhen(r.savedAt || new Date().toISOString()); m2.classList.add('ok'); }
+      npCounts(d);
+    }, function (e) { var m3 = $('#np-meta'); if (m3) m3.textContent = 'Not saved'; npErr(e, 'Your notes'); });
+  }
+  function npResize(file, max, q) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * sc)); c.height = Math.max(1, Math.round(img.naturalHeight * sc));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        var du = c.toDataURL('image/jpeg', q); res({ data: du.slice(du.indexOf(',') + 1), w: c.width, h: c.height, img: img });
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('img')); };
+      img.src = url;
+    });
+  }
+  function npAdd(files) {
+    var it = npMeeting(), d = currentDay(); if (!it || !d) return;
+    Array.prototype.slice.call(files || [], 0, 6).reduce(function (p, f) {
+      return p.then(function () {
+        NP.busy++; npRender();
+        return Promise.all([npResize(f, 1600, 0.82), npResize(f, 360, 0.7)]).then(function (r) {
+          return A.call({ a: 'dd.photo.add', dayId: d.id, meetingId: it.id, meetingTitle: it.title || '', data: r[0].data, thumb: r[1].data, w: r[0].w, h: r[0].h }, { timeout: 90000 });
+        }).then(function () { NP.busy--; return loadStaff(d, true); }, function (e) { NP.busy--; npRender(); npErr(e, 'The photo'); });
+      });
+    }, Promise.resolve());
+  }
+  function npView(id, cap) {
+    var v = document.createElement('div'); v.className = 'np-viewer';
+    v.innerHTML = '<button type="button" class="icon-btn np-vclose" aria-label="Close">✕</button><div class="np-vcap">Loading photo…</div>';
+    v.addEventListener('click', function () { v.remove(); }); document.body.appendChild(v);
+    A.call({ a: 'dd.photo.get', photoId: id }, { timeout: 60000 }).then(function (j) {
+      v.innerHTML = '<button type="button" class="icon-btn np-vclose" aria-label="Close">✕</button><img src="data:' + esc(j.mime || 'image/jpeg') + ';base64,' + esc(j.data) + '" alt="Meeting photo"><div class="np-vcap">' + esc(cap) + '</div>';
+    }, function () { v.innerHTML = '<div class="np-vcap">Couldn’t load this photo. Try again.</div>'; });
+  }
+  function npAct(act, b, e) {
+    if (act === 'np-open') { npOpen(b.dataset.key); return; }
+    if (act === 'np-save') { npSave(); return; }
+    if (act === 'np-add') { var f = $('#np-file'); if (f) f.click(); return; }
+    if (act === 'np-rm') { NP.confirm = b.dataset.id; npRender(); var c = document.querySelector('.np-confirm'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'center' }); return; }
+    if (act === 'np-cancel') { NP.confirm = null; npRender(); return; }
+    if (act === 'np-view') { npView(b.dataset.id, b.dataset.cap || ''); return; }
+    if (act === 'np-confirm') {
+      var id = NP.confirm, d = currentDay(); NP.confirm = null; if (!id || !d) return;
+      A.call({ a: 'dd.photo.rm', photoId: id }).then(function () {
+        var c2 = S.staff[d.id]; if (c2 && c2.data) c2.data.photos = (c2.data.photos || []).filter(function (p) { return p.photoId !== id; });
+        npRender(); npCounts(d); toast('Photo removed.');
+      }, function (er) { npRender(); npErr(er, 'The change'); });
+    }
+  }
+  document.addEventListener('change', function (e) { if (e.target && e.target.id === 'np-file' && e.target.files && e.target.files.length) { npAdd(e.target.files); e.target.value = ''; } });
+
+  function completeHtml(d) {
+    if (!d || !d.id) return '';
+    if (NP.cd === d.id) return '<div class="card cd-card" id="cd-card"><div class="np-confirm" role="alertdialog" aria-label="Complete day" style="margin:0"><div class="np-confirm-row"><div><b>Complete this day?</b><span>Notes and photos will be locked for everyone, and the day leaves this list. Nothing is deleted. An admin can reopen it.</span></div></div>' +
+      '<div class="np-confirm-acts"><button type="button" class="btn small" data-act="cd-cancel">Cancel</button><button type="button" class="btn small primary" data-act="cd-yes" data-id="' + esc(d.id) + '">Complete day</button></div></div></div>';
+    return '<div class="card cd-card" id="cd-card"><div class="row-main"><div class="row-title">Done with this day?</div><div class="row-sub">Completing it locks everyone’s notes and photos and takes the day off this list. The office keeps everything.</div></div>' +
+      '<button type="button" class="btn block" data-act="cd-ask" data-id="' + esc(d.id) + '" style="margin-top:10px">Complete day</button></div>';
+  }
+  function completedHtml() {
+    if (!phoneIsAdmin()) return '';
+    var list = ((S.feed && S.feed.days) || []).filter(function (d) { return d && d.completed; }).slice().reverse().slice(0, 10);
+    if (!list.length) return '';
+    return '<div class="card"><div class="card-head"><h2>Completed days</h2><span class="muted" style="font-size:12.5px">admins</span></div><ul class="rows">' + list.map(function (d) {
+      var ask = NP.ro === d.id;
+      return '<li><div class="row-main"><div class="row-title">' + esc(fShort(d.date)) + (d.title ? ' · ' + esc(d.title) : '') + '</div><div class="row-sub">Completed' + (d.completed.by ? ' by ' + esc(d.completed.by) : '') + (d.completed.at ? ' · ' + esc(stamp(d.completed.at)) : '') + '</div>' +
+        (ask ? '<div class="np-confirm" style="margin:8px 0 0"><div class="np-confirm-row"><div><b>Reopen this day?</b><span>It returns to everyone’s list and notes and photos unlock. The reopen is logged.</span></div></div><div class="np-confirm-acts"><button type="button" class="btn small" data-act="cd-ro-cancel">Cancel</button><button type="button" class="btn small primary" data-act="cd-ro-yes" data-id="' + esc(d.id) + '">Reopen day</button></div></div>' : '') +
+        '</div>' + (ask ? '' : '<div class="row-side"><button type="button" class="btn small" data-act="cd-ro" data-id="' + esc(d.id) + '">Reopen</button></div>') + '</li>';
+    }).join('') + '</ul></div>';
+  }
+  function cdSet(id, completed) {
+    (S.feed && S.feed.days || []).forEach(function (d) { if (d.id === id) d.completed = completed; });
+    if (S.feed) A.ls('cache.feed', S.feed);
+  }
+  function cdAct(act, b) {
+    var id = b.dataset.id;
+    if (act === 'cd-ask') { NP.cd = id; renderDay(); var c = $('#cd-card'); if (c && c.scrollIntoView) c.scrollIntoView({ block: 'center' }); return; }
+    if (act === 'cd-cancel') { NP.cd = false; renderDay(); return; }
+    if (act === 'cd-ro') { NP.ro = id; renderDay(); return; }
+    if (act === 'cd-ro-cancel') { NP.ro = null; renderDay(); return; }
+    if (act === 'cd-yes') {
+      b.disabled = true;
+      A.call({ a: 'dd.complete', dayId: id }).then(function (r) {
+        NP.cd = false; cdSet(id, (r && r.completed) || { by: (S.me && S.me.name) || '', at: new Date().toISOString() });
+        if (S.staff[id]) S.staff[id].at = 0;
+        if (S.sel === id) S.sel = null; renderDay(); toast('Day completed. Notes and photos are locked.');
+      }, function (e) { b.disabled = false; toast((e && (e.code === 'OFFLINE' || e.code === 'TIMEOUT')) ? 'No connection. The day wasn’t completed. Try again.' : 'Couldn’t complete the day. Try again.', true); });
+      return;
+    }
+    if (act === 'cd-ro-yes') {
+      b.disabled = true;
+      A.call({ a: 'dd.reopen', dayId: id }).then(function () {
+        NP.ro = null; cdSet(id, null); if (S.staff[id]) S.staff[id].at = 0; renderDay(); toast('Day reopened. It is back on everyone’s list.');
+      }, function (e) { b.disabled = false; toast(e && e.code === 'FORBIDDEN' ? 'Only admins can reopen a day.' : 'Couldn’t reopen the day. Try again.', true); });
+    }
+  }
   /* ---------- events ---------- */
   document.addEventListener('change', function (e) {                    // keep unsaved notification choices when the card redraws
     var f = e.target && e.target.dataset && e.target.dataset.pp; if (!f) return;
@@ -1927,6 +2209,8 @@
     else if (act === 'past') { S.past = !S.past; renderDay(); }
     else if (act === 'jump-tl') { var tl = $('#tl-card'); if (tl) tl.scrollIntoView({ behavior: 'smooth' }); }
     else if (act === 'arrive') arrive(b.dataset.key, false);
+    else if (act && act.indexOf('np-') === 0) npAct(act, b, e);   // v17 notes & photos
+    else if (act && act.indexOf('cd-') === 0) cdAct(act, b);      // v17 complete / reopen day
     else if (act === 'ann') { S.annOpen[id] = !S.annOpen[id]; renderHub(); }
     else if (act === 'cat') { S.docCat = b.dataset.cat; renderHub(); }
     else if (act === 'new-req') openRequest();
@@ -1945,6 +2229,9 @@
     else if (act === 'wel-push') welPush(b);
     else if (act === 'wel-skip') closeSheet();
     else if (act === 'cancel-req') cancelReq(id);
+    else if (act === 'comp-new') compNew();                      // v18 comp time earned
+    else if (act === 'comp-cancel') compCancel(id);
+    else if (act === 'comp-decide') compDecide(id, b.dataset.kind);
     else if (act === 'admin-add') adminAdd();
     else if (act === 'admin-phones') adminPhones();
     else if (act === 'admin-dd') adminDd(false);
@@ -1998,7 +2285,7 @@
       var k = $('[data-pad="' + pad + '"] [data-k="' + (e.key === 'Backspace' ? 'del' : e.key) + '"]'); if (k) k.click();
     });
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () {});
-    window.OHPApp = { state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet, openAnnounce: openAnnounce, openSign: openSign, annPopup: popCheck, welcome: maybeWelcome, appleRoute: appleRoute, dayModel: dayModel };
+    window.OHPApp = { npOpen: npOpen, npRender: npRender, loadStaff: loadStaff, feedDays: feedDays, state: S, refresh: refresh, renderAll: renderAll, setTab: setTab, lock: showLock, arrive: arrive, openRequest: openRequest, openSettings: openSettings, adminAdd: adminAdd, adminPhones: adminPhones, closeSheet: closeSheet, openAnnounce: openAnnounce, openSign: openSign, annPopup: popCheck, welcome: maybeWelcome, appleRoute: appleRoute, dayModel: dayModel };
     var gm = /[#&]go=(hub|cal|off|day)(?:&|$)/.exec(location.hash || '');
     if (gm) { S.go = gm[1]; if (!/[#&]c=/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} } }
     if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (ev) { var d = ev && ev.data; if (d && d.type === 'ohp-go' && /^(hub|cal|off|day)$/.test(d.go)) { S.go = d.go; applyGo(); if (!$('#scr-main').hidden) refresh(false); } });

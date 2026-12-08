@@ -133,7 +133,11 @@
       feed: function () { return call({ a: 'feed' }); },
       day: function (id) { return call({ a: 'day', id: id }); },
       checkin: function (payload) { return call({ a: 'checkin', checkin: payload }); },
-      timeoff: function (payload) { return call({ a: 'timeoff', timeoff: payload || {} }); }
+      timeoff: function (payload) { return call({ a: 'timeoff', timeoff: payload || {} }); },
+      // v8: staff notes and photos (read-only here; staff add them in the Office Hub phone app) and Reopen for a completed day
+      staff: function (dayId) { return call({ a: 'staff.get', dayId: dayId }); },
+      photo: function (photoId) { return call({ a: 'staff.photo.get', photoId: photoId }); },
+      reopen: function (p) { return call({ a: 'day.reopen', dayId: p.dayId, staffName: p.staffName || '', source: 'planner' }); }
     };
   }
 
