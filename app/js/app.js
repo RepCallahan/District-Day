@@ -119,7 +119,7 @@
     BAD_WHEN: 'That date or time is not valid.', PAST_WHEN: 'That time has already passed. Leave the date and time blank to post now, or pick a later time.',
     NO_STORAGE: 'Office Hub storage isn’t connected on the server yet.', PUSH_NOT_SET_UP: 'Notifications aren’t set up for the office yet.', PUSH_FAILED: 'Couldn’t reach the notification service. Try again in a moment.', LOCKED_BY_ADMIN: 'Your office admin set these for everyone.', PUSH_NONE: 'This phone isn’t registered for notifications yet. Turn them on first.', TOO_BIG: 'Office Hub storage is full. Clean up old announcements on the computer first.'
   };
-  function msg(e) { var c = (e && e.code) || 'ERROR'; if ((c === 'BAD_LINK' || c === 'BAD_BACK' || c === 'BAD_CHANGE') && e.message && e.message !== c) return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
+  function msg(e) { var c = (e && e.code) || 'ERROR'; if ((c === 'BAD_LINK' || c === 'BAD_BACK' || c === 'BAD_CHANGE' || c === 'MU_WEEK') && e.message && e.message !== c) return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
 
   /* ---------- keypad + PIN entry ---------- */
   function buildPad(host, onDigit, onDel) {
@@ -1000,20 +1000,29 @@
         function (er) { btn.disabled = false; btn.textContent = 'Send for approval'; $('#bk-err').textContent = msg(er); });
     });
   }
+  /* v22: made up time must be in the same work week (Monday to Friday) as the time off */
+  function muMonday22(d) { var w = pd(d).getDay(); return addDays(d, w === 0 ? -6 : 1 - w); }
+  function muMd22(d) { var x = pd(d); return MS[x.getMonth()] + ' ' + x.getDate(); }
+  function muWeekOk22(r, d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '') || !r) return false; var w = pd(d).getDay(); if (w === 0 || w === 6) return false; var m = muMonday22(d); return m >= muMonday22(r.start) && m <= muMonday22(r.end); }
+  function muWeekMsg22(r) { return 'Made up time must be in the same work week as the time off: Mon ' + muMd22(muMonday22(r.start)) + ' – Fri ' + muMd22(addDays(muMonday22(r.end), 4)) + ' (Monday to Friday).'; }
   function muNew(id) {
     var r = reqById19(id), a = r && r.adj; if (!r || !a || !a.canMadeUp) { toast('Nothing to add to this request.', true); return; }
     openSheet('Made up time',
       '<form class="req" id="mu-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">You can add up to ' + esc(hrsT(a.capLeftMh)) + ' for this request.</div></div>' +
       '<div class="f2"><div class="f"><label for="mu-hrs">Hours made up</label><input id="mu-hrs" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.5"></div><div class="f"><label for="mu-date">Date worked</label><input id="mu-date" type="date" value="' + today() + '"></div></div>' +
       '<div class="f"><label for="mu-what">Note</label><textarea id="mu-what" maxlength="200" placeholder="e.g. Worked Saturday morning"></textarea></div>' +
+      '<div class="summary" id="mu-week"></div>' +
       '<div class="summary">An admin approves it, then the hours go back to your ' + esc(r.polName) + '.</div><p class="form-error" id="mu-err" role="alert"></p>' +
       '<button type="submit" class="btn primary block" id="mu-go">Send for approval</button></form>');
+    var updW = function () { var d = $('#mu-date').value, el = $('#mu-week'), bad = !!d && !muWeekOk22(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: Mon ' + muMd22(muMonday22(r.start)) + ' – Fri ' + muMd22(addDays(muMonday22(r.end), 4)) + ' (Monday to Friday).'; };
+    $('#mu-date').addEventListener('input', updW); $('#mu-date').addEventListener('change', updW); updW();
     $('#mu-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
       var mh = mhIn($('#mu-hrs').value), d = $('#mu-date').value, what = $('#mu-what').value.trim();
       if (!(mh > 0) || mh > 24000) { $('#mu-err').textContent = MSG.BAD_HOURS; return; }
       if (mh > a.capLeftMh) { $('#mu-err').textContent = 'That is more than the ' + hrsT(a.capLeftMh) + ' left on this request.'; return; }
       if (!d) { $('#mu-err').textContent = 'Pick the date you worked.'; return; }
+      if (!muWeekOk22(r, d)) { $('#mu-err').textContent = muWeekMsg22(r); return; }   // v22
       if (!what) { $('#mu-err').textContent = 'Add a short note.'; return; }
       var btn = $('#mu-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#mu-err').textContent = '';
       A.call({ a: 'to.madeup', id: id, hours: $('#mu-hrs').value.trim(), date: d, what: what }).then(function () { closeSheet(); toast('Made up time sent for approval: ' + hrsT(mh) + '.'); return refresh(false); },
