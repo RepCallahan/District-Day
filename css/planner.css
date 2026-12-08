@@ -37,14 +37,18 @@
 .itin-actions .row-actions { margin-top: 0; }
 .sidebar-ver { font-size: 11px; color: var(--faint); text-align: center; }
 .sync { margin-top: 6px; }
-/* Clerk sheet (print only) */
-#clerk-sheet { display: none; font-family: var(--font); color: var(--text); }
-.cs-head { display: flex; gap: 12px; align-items: center; border-bottom: 2px solid var(--navy); padding-bottom: 10px; margin-bottom: 14px; }
-.cs-name { font-size: 20px; font-weight: 700; color: var(--navy); } .cs-sub { color: var(--muted); }
-.cs-row { display: grid; grid-template-columns: 90px 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
-.cs-t { font-weight: 700; color: var(--navy); } .cs-title { font-weight: 700; font-size: 15px; color: var(--navy); } .cs-loc span { color: var(--muted); }
-.cs-sign { margin-top: 46px; break-inside: avoid; } .cs-lines { display: grid; grid-template-columns: 2fr 1fr; gap: 40px; margin-top: 34px; }
-.cs-lines div { border-top: 1px solid var(--text); padding-top: 4px; font-size: 12px; color: var(--muted); }
+/* Clerk sheet (print only) - v6 ClerkFormat: matches the clerk agenda the office sent before (Times New Roman, black) */
+#clerk-sheet { display: none; font-family: "Times New Roman", Times, "Liberation Serif", serif; color: #000; font-size: 12pt; line-height: 1.24; }
+#clerk-sheet sup { font-size: 0.58em; line-height: 0; vertical-align: super; }
+.cs-header { font-size: 12pt; margin: 0 0 18pt; }
+.cs-logo { display: block; width: 158pt; height: auto; margin: 0 auto 14pt; }
+.cs-title { font-size: 16pt; font-weight: 700; text-decoration: underline; text-align: center; margin: 0; color: #000; letter-spacing: 0; }
+.cs-date { font-size: 14pt; font-style: italic; text-align: center; margin: 0 0 30pt; }
+.cs-entry { break-inside: avoid; margin: 0 0 24pt; }
+.cs-line { margin: 0; }
+.cs-line b { font-weight: 700; } .cs-line b.cs-t { display: inline-block; min-width: 108pt; }
+.cs-bul { margin: 8pt 0 0; padding-left: 36pt; list-style: disc; } .cs-bul li { margin: 0; }
+.cs-footer { text-align: right; margin-top: 30pt; }
 @media print {
   @page { margin: 0.6in; }
   html, body { height: auto !important; max-height: none !important; overflow: visible !important; background: #fff; }

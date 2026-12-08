@@ -762,8 +762,28 @@
       leaveAt: E.fmtT(p.leaveAt), arriveEnd: E.fmtT(p.arriveEnd), totals: totals, rows: rows
     });
   }
+  /* v6 ClerkFormat: rows for the clerk agenda (the format the office sent the Chief Clerk before): time range
+     (arrive-by time to the end of the meeting when a length was entered), title, address, description; lunch and
+     breaks as "Break for Lunch" / "Break". Still no drives, charging stops, attire or notes. */
   function clerkRows() {
-    var d = viewDay(); return d.meetings.filter(function (m) { return E.parseHM(m.time) != null; }).slice().sort(function (a, b) { return E.parseHM(a.time) - E.parseHM(b.time); }).map(function (m) { return { time: E.fmtT(E.parseHM(m.time)), title: m.title, desc: m.desc, addr: m.addr }; });
+    var d = viewDay(), p = viewPlan(), rows = [];
+    d.meetings.forEach(function (m) {
+      var t = E.parseHM(m.time); if (t == null) return;
+      var dur = (m.dur === '' || m.dur == null || isNaN(+m.dur) || +m.dur <= 0) ? null : +m.dur;
+      rows.push({ at: t, time: E.fmtT(t), endTime: dur ? E.fmtT(t + dur) : '', title: m.title || 'Meeting', desc: m.desc, addr: m.addr });
+    });
+    ((p && p.timeline) || []).forEach(function (t) {
+      if (t.type !== 'break' || t.at == null) return;
+      var lunch = (t.br && t.br.type) === 'lunch';
+      rows.push({ at: t.at, kind: 'break', breakType: lunch ? 'lunch' : 'break', sep: 'dash', time: E.fmtT(t.at), endTime: t.end != null ? E.fmtT(t.end) : '', title: lunch ? 'Break for Lunch' : 'Break' });
+    });
+    return rows.sort(function (a, b) { return a.at - b.at; });
+  }
+  function csTime(t) { return String(t || '').replace(/\s*([AP])M\b/i, function (_, a) { return a.toLowerCase() + 'm'; }).trim(); }
+  function csOrd(dateLong) {   // "Friday, April 10, 2026" -> "Friday, April 10<sup>th</sup>, 2026"
+    var m = /^(.*?\b)(\d{1,2})(,\s*\d{4})\s*$/.exec(String(dateLong || '')); if (!m) return h(dateLong);
+    var n = +m[2], v = n % 100, o = (v >= 11 && v <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+    return h(m[1] + m[2]) + '<sup>' + o + '</sup>' + h(m[3]);
   }
   function clerkInfo() { var d = viewDay(), o = settings(); return { dateLong: longDate(d.date), dateShort: shortDate(d.date), preparedBy: o.preparedBy, prepared: longDate(ctToday()), seal: window.DDP_SEAL }; }
   function clerkPdf() { return window.DDPPdf.build(viewDay(), clerkRows(), clerkInfo()); }
@@ -810,12 +830,18 @@
     toast('Finalized. Three files are ready: clerk PDF, staff sheet, and calendar file.');
     return pack;
   }
-  function renderClerkSheet() {
-    var d = viewDay(), info = clerkInfo(), rows = clerkRows();
-    $('#clerk-sheet').innerHTML = '<div class="cs-head"><img src="' + (window.DDP_SEAL || '') + '" alt="" width="46"><div><div class="cs-name">Rep. Calvin Callahan</div><div class="cs-sub">Wisconsin State Assembly · 35th Assembly District (AD35)</div></div></div><h1>Schedule of District Meetings</h1>' +
-      '<p>Date: ' + h(info.dateLong) + '<br>Prepared by: ' + (h(info.preparedBy) || '________________________') + '<br>Date prepared: ' + h(info.prepared) + '</p>' +
-      rows.map(function (r) { return '<div class="cs-row"><div class="cs-t">' + h(r.time) + '</div><div><div class="cs-title">' + h(r.title) + '</div>' + (r.desc ? '<div>' + h(r.desc) + '</div>' : '') + (r.addr ? '<div class="cs-loc"><span>Location:</span> ' + h(r.addr) + '</div>' : '') + '</div></div>'; }).join('') +
-      '<div class="cs-sign"><strong>Approval – Assembly Chief Clerk’s Office</strong><div class="cs-lines"><div>Approved by (signature and title)</div><div>Date</div></div></div>';
+  function renderClerkSheet() {   // v6 ClerkFormat: same layout as the clerk PDF
+    var info = clerkInfo(), rows = clerkRows(), A6 = window.DDPClerkAssets;
+    $('#clerk-sheet').innerHTML = '<div class="cs-header">Around the 35<sup>th</sup> District Day Agenda</div>' +
+      (A6 && A6.logo ? '<img class="cs-logo" src="' + A6.logo + '" alt="Around the 35th District Days">' : '') +
+      '<h1 class="cs-title">Representative Calvin Callahan District Day Agenda</h1><div class="cs-date">' + csOrd(info.dateLong) + '</div>' +
+      (rows.length ? rows.map(function (r) {
+        var tr = csTime(r.time) + (r.endTime ? ' \u2013 ' + csTime(r.endTime) : ''), body = h(r.title) + (r.addr ? ' - ' + h(r.addr) : '');
+        var bl = r.desc ? String(r.desc).split(/\n+/).filter(Boolean) : [];
+        return '<div class="cs-entry"><p class="cs-line"><b' + (r.sep === 'dash' ? '' : ' class="cs-t"') + '>' + h(tr) + (r.sep === 'dash' ? ' \u2013 ' : '') + '</b>' + body + '</p>' +
+          (bl.length ? '<ul class="cs-bul">' + bl.map(function (b) { return '<li>' + h(b) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+      }).join('') : '<p class="cs-line">No meetings entered.</p>') +
+      '<div class="cs-footer">#Aroundthe35th</div>';
   }
   function printMode(mode) { if (mode === 'clerk') renderClerkSheet(); document.body.classList.add('print-' + mode); setTimeout(function () { window.print(); setTimeout(function () { document.body.classList.remove('print-' + mode); }, 300); }, 80); }
 
