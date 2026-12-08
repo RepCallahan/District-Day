@@ -110,6 +110,7 @@
     DD_UNREACHABLE: 'Couldn’t reach District Day. Try again.', BAD_URL: 'Paste the District Day Web App link (it ends in /exec).',
     NOT_DISTRICT_DAY: 'That link is not the District Day script.', DD_KEY_TAKEN: 'District Day already has a phone link from an older setup. See the setup guide.',
     BAD_DATES: 'Pick a first and last day.', BAD_TIME: 'The end time must be after the start time and within your workday.', NO_WORKDAYS: 'None of those days are on your schedule (weekends and office holidays are skipped).',
+    BACK_PENDING: 'You already sent I’m back for this request.', CHANGE_PENDING: 'You already sent a change for this request. Cancel it first to send another.', OVER_CAP: 'That is more than the hours left on this request.', NO_NOTE: 'Add a short note.', BAD_CHANGE: 'That change doesn’t work.', BAD_BACK: 'That time doesn’t work.',   // v19
     NOT_ASSIGNED: 'This type of time off isn’t set up for you.', BAD_HOURS: 'Enter the hours you worked, like 2.5 (more than 0, up to 24, up to 3 decimals).', NO_WHAT: 'Say what you did.', NO_COMP: 'Comp time isn’t set up for you.',   // v18
     OVERLAP: 'This overlaps a request you already have.', NO_BALANCE: 'Not enough left for this request.', TOO_LONG: 'Requests can be up to one year long.',
     NO_TIMEOFF: 'Time Off isn’t set up in Office Hub yet.', CANT_CANCEL: 'This request can’t be cancelled anymore.', NOT_FOUND: 'Not found. Try again in a moment.',
@@ -118,7 +119,7 @@
     BAD_WHEN: 'That date or time is not valid.', PAST_WHEN: 'That time has already passed. Leave the date and time blank to post now, or pick a later time.',
     NO_STORAGE: 'Office Hub storage isn’t connected on the server yet.', PUSH_NOT_SET_UP: 'Notifications aren’t set up for the office yet.', PUSH_FAILED: 'Couldn’t reach the notification service. Try again in a moment.', LOCKED_BY_ADMIN: 'Your office admin set these for everyone.', PUSH_NONE: 'This phone isn’t registered for notifications yet. Turn them on first.', TOO_BIG: 'Office Hub storage is full. Clean up old announcements on the computer first.'
   };
-  function msg(e) { var c = (e && e.code) || 'ERROR'; if (c === 'BAD_LINK' && e.message && e.message !== 'BAD_LINK') return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
+  function msg(e) { var c = (e && e.code) || 'ERROR'; if ((c === 'BAD_LINK' || c === 'BAD_BACK' || c === 'BAD_CHANGE') && e.message && e.message !== c) return e.message; return MSG[c] || ('Something went wrong (' + c + '). Try again.'); }
 
   /* ---------- keypad + PIN entry ---------- */
   function buildPad(host, onDigit, onDel) {
@@ -497,20 +498,23 @@
   }
 
   /* ---------- District Day tab ---------- */
-  function locOf(v) { v = String(v || '').toLowerCase(); return (v === 'pr' || v.indexOf('park') >= 0) ? LOCS.pr : LOCS.home; }
+  /* v19: only the real park-and-ride key (or its old full name) is the park and ride. v18 matched any text containing "park", so a saved place id such as pmpark3, or a typed address, with "park" in it showed as the Madison park and ride. */
+  function isParkRide(v) { return v === 'pr'; }   // exact match only (planner saved-place ids are like pm + random letters, and some contain "park")
+  function locOf(v) { v = String(v || '').trim().toLowerCase(); return isParkRide(v) ? LOCS.pr : LOCS.home; }
   /* v16 SavedPlaces: planner v7 lets a day start or end at a saved place or a custom address. The phone is sent the
      start/end key (a place id or 'custom') but not the name. Home and park-and-ride keys behave exactly as before.
      Name: the label stored in the planner's finalized copy (d.finalized.summary), if the phone ever receives it,
      else the label of the last drive into the end, else (custom address with no name) the address itself.
      Address: the Days-sheet start/end address the phone already gets. Map pin: coordinates if sent, else the start
      borrows the first located stop and the end the last located stop (the planner does the same for blank stops). */
-  function isBuiltIn(v) { v = String(v || '').toLowerCase(); return !v || v === 'home' || v === 'pr' || v.indexOf('park') >= 0; }
+  function isBuiltIn(v) { v = String(v || '').trim().toLowerCase(); return !v || v === 'home' || isParkRide(v); }   // v19: strict
   function finSummary(d) { return (d && d.finalized && d.finalized.summary) || (d && d.summary) || {}; }
   function locOfDay(d, which) {
     var key = d ? d[which] : '';
-    if (isBuiltIn(key)) return locOf(key);
     var fs = finSummary(d), items = (d && d.items) || [];
+    if (isBuiltIn(key) && fs[which + 'Custom'] !== true) return locOf(key);   // v19: the planner's own typed-address flag wins over a built-in key
     var addr = String((d && d[which + 'Addr']) || fs[which + 'Addr'] || '').trim();
+    if (!addr && key && String(key).toLowerCase() !== 'custom' && /[\s,]/.test(String(key).trim())) addr = String(key).trim();   // v19: a key that is itself the typed address
     var label = String(fs[which + 'Label'] || (typeof fs[which] === 'string' ? fs[which] : '') || '').trim();
     if (!label && which === 'end') {
       for (var i = items.length - 1; i >= 0; i--) if (items[i] && items[i].k === 'drive' && items[i].to) { label = String(items[i].to).trim(); break; }
@@ -534,6 +538,22 @@
   }
   function addrLine(L) { return (L.custom && L.addr && L.addr === L.label) ? '' : '<div class="ts">' + esc(L.addr) + '</div>'; }   // v16: no repeated address when the place has no name
   function routePt(L) { return (L.custom && L.addr) ? encodeURIComponent(L.addr) : (L.lat + ',' + L.lon); }
+  /* v19: the phone shows only what was entered in the planner. A charge item with an id is a charging stop the planner user entered, so it stays as entered.
+     A charge item with no id is a charger the planner suggested on its own: it is not shown (no row, no pin, no route point), and the drives on both sides of it
+     are shown as one leg (minutes and miles added up) so every stop's time stays exactly as planned. Display only: the stored day is not changed. */
+  function shownItems(list) {
+    var out = [], joinNext = false;
+    list.forEach(function (it) {
+      if (it && it.k === 'charge' && !it.id) { joinNext = true; return; }
+      var last = out[out.length - 1];
+      if (it && it.k === 'drive' && joinNext && last && last.k === 'drive') {
+        last.driveMins = (last.driveMins != null ? last.driveMins : (last.end || 0) - (last.at || 0)) + ((it.end || 0) - (it.at || 0));
+        last.miles = (last.miles || 0) + (it.miles || 0); last.end = it.end; last.to = it.to; joinNext = false; return;
+      }
+      joinNext = false; out.push(it);
+    });
+    return out;
+  }
   function dayModel(d) {
     var items = (d.items || []).map(function (x) { return Object.assign({}, x); }), meetings = [], leaveFor = null, n = 0;
     items.forEach(function (it) {
@@ -543,6 +563,7 @@
     });
     var arr = Object.assign({}, (d.arrivals || {}), (A.ls('arrivals') || {})[d.id] || {});
     meetings.forEach(function (m) { m.arrived = arr['arr-' + m.key] || null; });
+    items = shownItems(items);   // v19
     return { items: items, meetings: meetings, start: locOfDay(d, 'start'), end: locOfDay(d, 'end') };
   }
   function nextMeeting(M, t) { return M.meetings.filter(function (m) { return !m.arrived && (m.departAt == null || t < m.departAt); })[0] || null; }
@@ -586,7 +607,7 @@
     var rows = [], isToday = d.date === today();
     rows.push('<li class="k-start"><div class="t">' + esc(fT(d.leaveAt)) + '</div><div class="dot"></div><div><div class="tt">Leave ' + esc(M.start.label) + '</div>' + addrLine(M.start) + '</div></li>');
     M.items.forEach(function (it) {
-      if (it.k === 'drive') rows.push('<li class="k-drive"><div class="t"></div><div class="dot"></div><div><div class="tt">Drive to ' + esc(driveTo(it, M)) + ' · ' + esc(fDur((it.end || 0) - (it.at || 0))) + (it.miles ? ' · ' + it.miles + ' mi' : '') + '</div></div></li>');
+      if (it.k === 'drive') rows.push('<li class="k-drive"><div class="t"></div><div class="dot"></div><div><div class="tt">Drive to ' + esc(driveTo(it, M)) + ' · ' + esc(fDur(it.driveMins != null ? it.driveMins : (it.end || 0) - (it.at || 0))) + (it.miles ? ' · ' + it.miles + ' mi' : '') + '</div></div></li>');   // v19: merged leg
       else if (it.k === 'meeting') rows.push('<li class="k-meeting' + (it.arrived ? ' done' : '') + '"><div class="t">' + esc(fT(it.by)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || 'Meeting') + (it.arrived ? ' <span class="badge ok">Arrived ' + esc(stamp(it.arrived.at).replace(/^\w+ \d+, /, '')) + '</span>' : '') + '</div>' +
         '<div class="ts">' + esc(it.addr || '') + '</div>' + (it.wear ? '<div class="ts">Wear: ' + esc(it.wear) + '</div>' : '') + (it.desc ? '<div class="ts">' + esc(it.desc) + '</div>' : '') + (it.notes ? '<div class="ts"><b>Notes:</b> ' + esc(it.notes) + '</div>' : '') +
         (it.leaveBy != null ? '<div class="ts">Leave by ' + esc(fT(it.leaveBy)) + (it.departAt ? ' · done about ' + esc(fT(it.departAt)) : '') + '</div>' : '') +
@@ -635,7 +656,7 @@
     html += '<div class="stats"><div class="stat"><b>' + arrived + '/' + M.meetings.length + '</b><span>Arrived</span></div><div class="stat"><b>' + esc(fT(d.leaveAt)) + '</b><span>Leave</span></div><div class="stat"><b>' + esc(fT(d.arriveEnd)) + '</b><span>' + (M.end.label === 'Home' ? 'Home by' : 'Back by') + '</span></div></div>';
     if (d.date === t) html += '<div class="card drive-bar"><div class="row-main"><div class="row-title">Drive mode</div><div class="row-sub" id="drive-sub">' + esc(driveSub()) + '</div></div><label class="switch"><input type="checkbox" id="drive-sw"' + (S.drive ? ' checked' : '') + ' aria-label="Drive mode"><span></span></label></div>';
     html += '<div class="card map-card"><div class="map" id="day-map" role="img" aria-label="Route map"></div><div class="map-foot"><span id="map-note">' + esc(M.meetings.length + ' meeting' + (M.meetings.length === 1 ? '' : 's') + (d.vehicle === 'tesla' ? ' · Tesla' : ' · Gas car')) + '</span><span>Map: OpenFreeMap</span></div></div>';
-    html += chargersHtml(d, M);
+    // v19: no separate Chargers card; the planner's charger details were planned for suggested chargers. Charging stops entered in the planner show in the schedule and on the map as entered.
     html += timelineHtml(d, M);
     html += completeHtml(d);   // v17
     html += '<p class="readonly-note">Read-only. Changes are made in the District Day planner on Trello and show here after the office finalizes again.</p>';
@@ -783,10 +804,11 @@
   function reqAmount(r) { return r.mh != null ? hrsT(r.mh) : r.mode === 'custom' ? num(r.hours) + ' hr' : dy(r.days); }   // v18: hours
   function reqRow(r) {
     var s = r.deleted ? ['off', 'Deleted'] : (ST[r.status] || ['off', r.status]);   // v18
-    var sub = [reqAmount(r), r.deleted ? 'deleted by the office' : r.edited ? 'changed by the office' : '', r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : ''].filter(Boolean).join(' · ');
+    var sub = [reqAmount(r), r.deleted ? 'deleted by the office' : r.edited ? 'changed by the office' : '', r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : '', r.adj && r.adj.endT ? 'ended early at ' + fHM(r.adj.endT) : ''].filter(Boolean).join(' · ');
     return '<li><div class="row-main"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(sub) + '</div>' +
       (r.reason ? '<div class="row-sub">“' + esc(r.reason) + '”</div>' : '') + (r.note && r.status !== 'cancelled' ? '<div class="row-sub"><b>Note:</b> ' + esc(r.note) + '</div>' : '') +
-      (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') +
+      (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') + adjRowHtml(r) +   // v19
+
       '</div><div class="row-side"><span class="badge ' + s[0] + '">' + esc(s[1]) + '</span></div></li>';
   }
   /* v11: admin-only time off policies. The office script (Phone Addon v12) leaves them out of a staff member's list and rejects them
@@ -814,6 +836,8 @@
       var m = b.mh;
       if (m.none) return '<div class="bal"><div class="n">' + esc(mhS(m.used || 0)) + '<small> hrs used</small></div><div class="l">' + esc(p.name) + '</div><div class="s">No limit' + (m.pend ? ' · ' + esc(hrsT(m.pend)) + ' pending' : '') + '</div></div>';
       var sx = [hrsT(m.used) + ' used' + (m.mode === 'limit' && m.hasLimit ? ' of ' + hrsT(m.allow) : '')];
+      if (m.accr === 'month' && m.monthly) sx.push('+' + mhS(m.monthly) + ' hr/mo');   // v19: monthly accrual
+      if (m.mu) sx.push(hrsT(m.mu) + ' made up'); if (m.mupend) sx.push(hrsT(m.mupend) + ' made up, waiting');   // v19
       if (m.earn) sx.push(hrsT(m.earn) + ' earned'); if (m.pend) sx.push(hrsT(m.pend) + ' pending'); if (m.epend) sx.push(hrsT(m.epend) + ' earned, waiting');
       return '<div class="bal' + (m.remaining < 0 ? ' neg' : '') + '"><div class="n">' + esc(mhS(m.remaining)) + '<small> hrs left</small></div><div class="l">' + esc(p.name) + '</div><div class="s">' + esc(sx.join(' · ')) + '</div></div>';
     }
@@ -830,8 +854,8 @@
     if (!to.ready) { el.innerHTML = html + '<div class="card"><p class="empty">This phone isn’t linked to a staff member. Ask the office for a new pairing code.</p></div>'; return; }
     html += '<button type="button" class="btn primary block" data-act="new-req"' + (S.offline ? ' disabled' : '') + '>Request time off</button>';
     if (to.canOverride) html += '<button type="button" class="btn block" data-act="override-req"' + (S.offline ? ' disabled' : '') + '>Add time off for staff</button>';
-    if (to.canDecide) html += pendingCard(to.pending || []) + compPendHtml(to);   // v18: + comp time to approve
-    setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length + (((to.comp || {}).pending) || []).filter(function (c) { return c.canDecide; }).length);
+    if (to.canDecide) html += pendingCard(to.pending || []) + compPendHtml(to) + adjPendHtml(to);   // v18: + comp time to approve; v19: + I'm back, made up time, changes
+    setBadge((to.pending || []).filter(function (p) { return p.canDecide; }).length + (((to.comp || {}).pending) || []).filter(function (c) { return c.canDecide; }).length + (((to.adj || {}).pending) || []).filter(function (c) { return c.canDecide; }).length);   // v19
     var pols = reqPolsOf(to);
     if (pols.length) html += '<div class="bal-grid">' + pols.map(balCard).join('') + '</div>';
     html += compCardHtml(to);   // v18
@@ -925,6 +949,133 @@
         closeSheet(); var m = (j && j.mail) || {};
         toast(m.error ? (ok ? 'Approved' : 'Rejected') + ', but the email could not be sent (' + m.error + ').' : (ok ? 'Approved.' : 'Rejected.'), !!m.error); return refresh(false);
       }, function (e) { b.disabled = false; $('#cd2-err').textContent = msg(e); });
+    });
+  }
+  /* ---------- v19: I'm back, Made up time, and changing an approved request (Phone Addon v21) ---------- */
+  function nowHM() { var p = ctParts(); return String((+p.hour) % 24).padStart(2, '0') + ':' + String(+p.minute).padStart(2, '0'); }
+  function reqById19(id) { return (((S.to || {}).requests) || []).filter(function (x) { return x.id === id; })[0] || null; }
+  function chgText(n) { n = n || {}; return fRange(n.start, n.end || n.start) + (n.mode === 'custom' && n.from && n.to ? ' · ' + fHM(n.from) + ' – ' + fHM(n.to) : ''); }
+  function adjBtn(act, ek, id, label, cls) { return '<button type="button" class="btn small' + (cls ? ' ' + cls : '') + '" data-act="' + act + '"' + (ek ? ' data-ek="' + ek + '"' : '') + ' data-id="' + esc(id) + '"' + (S.offline ? ' disabled' : '') + '>' + esc(label) + '</button>'; }
+  function adjRowHtml(r) {
+    var a = r.adj; if (!a) return '';
+    var h = '';
+    if (a.backDone) h += '<div class="row-sub">I’m back at ' + esc(fHM(a.backDone.time)) + ' · ' + esc(hrsT(a.backDone.retMh)) + ' returned</div>';
+    if (a.backPend) h += '<div class="row-sub">I’m back sent for approval · ' + esc(fHM(a.backPend.time)) + '</div>';
+    if (a.muMh) h += '<div class="row-sub">Made up ' + esc(hrsT(a.muMh)) + '</div>';
+    if (a.muPendMh) h += '<div class="row-sub">Made up ' + esc(hrsT(a.muPendMh)) + ' waiting for approval</div>';
+    if (a.changePend) h += '<div class="row-sub">Change waiting for approval: ' + esc(chgText(a.changePend.nw)) + ' (your approved time stays until then)</div>';
+    var b = [];
+    if (a.canChange) b.push(adjBtn('adj-chg', '', r.id, 'Change'));
+    if (a.canBack) b.push(adjBtn('adj-back', '', r.id, 'I’m back'));
+    if (a.canMadeUp) b.push(adjBtn('adj-mu', '', r.id, 'Made up time'));
+    if (a.backPend) b.push(adjBtn('adj-cancel', 'back', a.backPend.id, 'Cancel I’m back'));
+    if (a.changePend) b.push(adjBtn('adj-cancel', 'change', a.changePend.id, 'Cancel change'));
+    (a.muPend || []).forEach(function (m) { b.push(adjBtn('adj-cancel', 'madeup', m.id, 'Cancel made up ' + mhS(m.mh))); });
+    return h + (b.length ? '<div class="adj-btns" style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">' + b.join('') + '</div>' : '');
+  }
+  function backNew(id) {
+    var r = reqById19(id); if (!r || !(r.adj || {}).canBack) { toast('This request isn’t happening today.', true); return; }
+    openSheet('I’m back',
+      '<form class="req" id="bk-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(reqAmount(r)) + '</div></div>' +
+      '<div class="f"><label for="bk-t">Time you are back</label><input id="bk-t" type="time" step="60" value="' + nowHM() + '"></div>' +
+      '<div class="summary">An admin approves it. The hours you did not use come back after that.</div><p class="form-error" id="bk-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="bk-go">Send for approval</button></form>');
+    $('#bk-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); var t = $('#bk-t').value; if (!t) { $('#bk-err').textContent = 'Pick the time you are back.'; return; }
+      var btn = $('#bk-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#bk-err').textContent = '';
+      A.call({ a: 'to.back', id: id, time: t }).then(function (j) { closeSheet(); toast('Sent for approval: back at ' + fHM(t) + (j && j.retMh ? ' · ' + hrsT(j.retMh) + ' would come back.' : '')); return refresh(false); },
+        function (er) { btn.disabled = false; btn.textContent = 'Send for approval'; $('#bk-err').textContent = msg(er); });
+    });
+  }
+  function muNew(id) {
+    var r = reqById19(id), a = r && r.adj; if (!r || !a || !a.canMadeUp) { toast('Nothing to add to this request.', true); return; }
+    openSheet('Made up time',
+      '<form class="req" id="mu-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">You can add up to ' + esc(hrsT(a.capLeftMh)) + ' for this request.</div></div>' +
+      '<div class="f2"><div class="f"><label for="mu-hrs">Hours made up</label><input id="mu-hrs" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.5"></div><div class="f"><label for="mu-date">Date worked</label><input id="mu-date" type="date" value="' + today() + '"></div></div>' +
+      '<div class="f"><label for="mu-what">Note</label><textarea id="mu-what" maxlength="200" placeholder="e.g. Worked Saturday morning"></textarea></div>' +
+      '<div class="summary">An admin approves it, then the hours go back to your ' + esc(r.polName) + '.</div><p class="form-error" id="mu-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="mu-go">Send for approval</button></form>');
+    $('#mu-form').addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var mh = mhIn($('#mu-hrs').value), d = $('#mu-date').value, what = $('#mu-what').value.trim();
+      if (!(mh > 0) || mh > 24000) { $('#mu-err').textContent = MSG.BAD_HOURS; return; }
+      if (mh > a.capLeftMh) { $('#mu-err').textContent = 'That is more than the ' + hrsT(a.capLeftMh) + ' left on this request.'; return; }
+      if (!d) { $('#mu-err').textContent = 'Pick the date you worked.'; return; }
+      if (!what) { $('#mu-err').textContent = 'Add a short note.'; return; }
+      var btn = $('#mu-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#mu-err').textContent = '';
+      A.call({ a: 'to.madeup', id: id, hours: $('#mu-hrs').value.trim(), date: d, what: what }).then(function () { closeSheet(); toast('Made up time sent for approval: ' + hrsT(mh) + '.'); return refresh(false); },
+        function (er) { btn.disabled = false; btn.textContent = 'Send for approval'; $('#mu-err').textContent = msg(er); });
+    });
+  }
+  function chgNew(id) {
+    var r = reqById19(id), a = r && r.adj; if (!r || !a || !a.canChange) { toast('This request can’t be changed right now.', true); return; }
+    var pol = ((S.to || {}).policies || []).filter(function (p) { return p.id === r.pol; })[0] || {}, custom = r.mode === 'custom', sc = (S.to || {}).schedule || { days: [1, 2, 3, 4, 5], hours: 8 };
+    openSheet('Change time off',
+      '<form class="req" id="ch-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(reqAmount(r)) + ' · your approved time stays until an admin approves the change.</div></div>' +
+      (pol.custom || custom ? '<div class="f"><label>Time</label><div class="seg-row"><label><input type="radio" name="ch-mode" value="full"' + (custom ? '' : ' checked') + '> Full days</label> <label><input type="radio" name="ch-mode" value="custom"' + (custom ? ' checked' : '') + '> Custom hours</label></div></div>' : '') +
+      '<div class="f2"><div class="f"><label for="ch-s">First day</label><input id="ch-s" type="date" value="' + esc(r.start) + '"></div><div class="f" id="ch-e-wrap"><label for="ch-e">Last day</label><input id="ch-e" type="date" value="' + esc(r.end) + '"></div></div>' +
+      '<div class="f2" id="ch-t-wrap"' + (custom ? '' : ' hidden') + '><div class="f"><label for="ch-f">Out from</label><input id="ch-f" type="time" step="900" value="' + esc(r.from || '13:00') + '"></div><div class="f"><label for="ch-to">Back at</label><input id="ch-to" type="time" step="900" value="' + esc(r.to || '15:00') + '"></div></div>' +
+      '<div class="f"><label for="ch-r">Reason (optional)</label><textarea id="ch-r" maxlength="1000">' + esc(r.reason || '') + '</textarea></div>' +
+      '<div class="summary" id="ch-sum"></div><p class="form-error" id="ch-err" role="alert"></p>' +
+      '<button type="submit" class="btn primary block" id="ch-go">Send change for approval</button></form>');
+    function read() {
+      var m = (document.querySelector('input[name=ch-mode]:checked') || {}).value || (custom ? 'custom' : 'full'), s = $('#ch-s').value;
+      return { mode: m, start: s, end: m === 'custom' ? s : $('#ch-e').value, from: m === 'custom' ? $('#ch-f').value : '', to: m === 'custom' ? $('#ch-to').value : '', reason: $('#ch-r').value.trim() };
+    }
+    function upd() {
+      var n = read(); $('#ch-e-wrap').hidden = n.mode === 'custom'; $('#ch-t-wrap').hidden = n.mode !== 'custom'; var sum = $('#ch-sum'); sum.className = 'summary';
+      if (!n.start || !n.end || n.end < n.start) { sum.textContent = 'Pick a first and last day.'; sum.classList.add('warn'); return; }
+      var h;
+      if (n.mode === 'custom') { var df = (+n.to.slice(0, 2) * 60 + +n.to.slice(3, 5)) - (+n.from.slice(0, 2) * 60 + +n.from.slice(3, 5)); if (!(df > 0)) { sum.textContent = 'The end time must be after the start time.'; sum.classList.add('warn'); return; } h = Math.round(df / 60 * 1000); }
+      else h = Math.round(schedHours12(sc, n.start, n.end, false) * 1000);
+      sum.textContent = 'Now ' + hrsT(r.mh) + ' · changed ' + hrsT(h) + '. The office checks the balance when it approves.';
+    }
+    ['ch-s', 'ch-e', 'ch-f', 'ch-to', 'ch-r'].forEach(function (i) { $('#' + i).addEventListener('input', upd); $('#' + i).addEventListener('change', upd); });
+    Array.prototype.forEach.call(document.getElementsByName('ch-mode'), function (x) { x.addEventListener('change', upd); }); upd();
+    $('#ch-form').addEventListener('submit', function (ev) {
+      ev.preventDefault(); var n = read();
+      var btn = $('#ch-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#ch-err').textContent = '';
+      A.call({ a: 'to.change', id: id, nw: n }).then(function () { closeSheet(); toast('Change sent for approval. Your approved time stays until then.'); return refresh(false); },
+        function (er) { btn.disabled = false; btn.textContent = 'Send change for approval'; $('#ch-err').textContent = msg(er); });
+    });
+  }
+  function adjCancel(ek, id) {
+    var act = ek === 'back' ? 'to.backcancel' : ek === 'change' ? 'to.changecancel' : 'to.madeupcancel', what = ek === 'back' ? 'I’m back' : ek === 'change' ? 'this change' : 'this made up time';
+    openSheet('Cancel ' + what + '?', '<p class="muted" style="margin:0 0 10px">' + (ek === 'change' ? 'Your approved time stays as it is.' : 'Nothing else changes.') + '</p><p class="form-error" id="ac-err"></p><button type="button" class="btn warn block" id="ac-go">Cancel it</button><button type="button" class="btn block" data-close-sheet>Keep it</button>');
+    $('#ac-go').addEventListener('click', function () {
+      var b = $('#ac-go'); b.disabled = true;
+      A.call({ a: act, id: id }).then(function () { closeSheet(); toast('Cancelled.'); return refresh(false); }, function (e) { b.disabled = false; $('#ac-err').textContent = msg(e); });
+    });
+  }
+  function adjLine(x) {
+    if (x.kind === 'back') return 'Back at ' + fHM(x.time) + ' on ' + fShort(x.date) + (x.retMh ? ' · ' + hrsT(x.retMh) + ' would come back' : '');
+    if (x.kind === 'change') return 'Change to ' + chgText(x.nw) + ' · now ' + chgText(x.was);
+    return hrsT(x.mh) + ' worked ' + fShort(x.date) + (x.what ? ' · “' + x.what + '”' : '');
+  }
+  function adjPendHtml(to) {
+    var list = (to && to.adj && to.adj.pending) || []; if (!list.length) return '';
+    var open = list.filter(function (x) { return x.canDecide; }).length;
+    return '<div class="card decide-card"><div class="card-head"><h2>I’m back, made up time &amp; changes</h2>' + (open ? '<span class="badge pend">' + open + ' waiting</span>' : '') + '</div><ul class="rows">' + list.map(function (x) {
+      var t = x.kind === 'back' ? 'I’m back' : x.kind === 'change' ? 'Change to approved time off' : 'Made up time';
+      return '<li class="pend-item"><div class="row-main"><div class="row-title">' + esc(x.name) + ' · ' + esc(t) + '</div><div class="row-sub">' + esc(x.polName) + ' · ' + esc(adjLine(x)) + '</div>' + (x.err ? '<div class="row-sub"><i>' + esc(x.err) + '</i></div>' : '') +
+        (x.canDecide ? '<div class="decide-btns">' + adjBtn('adj-decide', x.kind, x.id, 'Approve', 'primary').replace('data-act="adj-decide"', 'data-act="adj-decide" data-kind="approve"') + adjBtn('adj-decide', x.kind, x.id, 'Reject', 'warn').replace('data-act="adj-decide"', 'data-act="adj-decide" data-kind="reject"') + '</div>'
+          : '<div class="row-sub"><i>Another admin needs to approve your own request.</i></div>') + '</div></li>';
+    }).join('') + '</ul></div>';
+  }
+  function adjDecide(id, kind, ek) {
+    var x = ((((S.to || {}).adj || {}).pending) || []).filter(function (q) { return q.id === id; })[0]; if (!x) return;
+    var ok = kind === 'approve', label = ek === 'back' ? 'I’m back' : ek === 'change' ? 'change' : 'made up time', act = ek === 'back' ? 'to.backdecide' : ek === 'change' ? 'to.changedecide' : 'to.madeupdecide';
+    openSheet((ok ? 'Approve ' : 'Reject ') + label,
+      '<div class="card"><div class="row-title">' + esc(x.name) + '</div><div class="row-sub">' + esc(x.polName) + ' · ' + esc(adjLine(x)) + '</div>' + (x.nw && x.nw.reason ? '<div class="row-sub">“' + esc(x.nw.reason) + '”</div>' : '') + (ok && x.soft ? '<div class="row-sub"><i>' + esc(x.soft) + '</i></div>' : '') + '</div>' +
+      '<div class="f"><label for="ad-note">Note to ' + esc(firstName(x.name) || 'them') + ' (optional)</label><textarea id="ad-note" maxlength="1000"></textarea></div>' +
+      '<p class="muted" style="margin:0;font-size:13px">' + (ok ? (ek === 'back' ? 'The request ends at that time and the unused hours go back. ' : ek === 'change' ? 'The new times replace the old ones. ' : 'The hours are added back. ') : (ek === 'change' ? 'The original approved time stays. ' : '')) + 'They get the usual email and phone notification.</p><p class="form-error" id="ad-err" role="alert"></p>' +
+      '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="ad-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
+    $('#ad-go').addEventListener('click', function () {
+      var b = $('#ad-go'); b.disabled = true;
+      A.call({ a: act, id: id, kind: kind, note: $('#ad-note').value.trim() }).then(function (j) {
+        closeSheet(); var m = (j && j.mail) || {};
+        toast(m.error ? (ok ? 'Approved' : 'Rejected') + ', but the email could not be sent (' + m.error + ').' : (ok ? 'Approved.' : 'Rejected.'), !!m.error); return refresh(false);
+      }, function (e) { b.disabled = false; $('#ad-err').textContent = msg(e); });
     });
   }
   function workdayCount(start, end) {
@@ -2232,6 +2383,11 @@
     else if (act === 'comp-new') compNew();                      // v18 comp time earned
     else if (act === 'comp-cancel') compCancel(id);
     else if (act === 'comp-decide') compDecide(id, b.dataset.kind);
+    else if (act === 'adj-back') backNew(id);                    // v19 I'm back
+    else if (act === 'adj-mu') muNew(id);                        // v19 made up time
+    else if (act === 'adj-chg') chgNew(id);                      // v19 change an approved request
+    else if (act === 'adj-cancel') adjCancel(b.dataset.ek, id);
+    else if (act === 'adj-decide') adjDecide(id, b.dataset.kind, b.dataset.ek);
     else if (act === 'admin-add') adminAdd();
     else if (act === 'admin-phones') adminPhones();
     else if (act === 'admin-dd') adminDd(false);
