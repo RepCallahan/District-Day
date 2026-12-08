@@ -45,7 +45,7 @@
 
   /* v6: an iPhone's first request after waking up often fails before the radio is ready. Requests that only read
      (or are safe to repeat) get one quiet retry 0.7 s later before the app calls it "offline". */
-  var RETRY = { sync: 1, hub: 1, 'to.view': 1, 'dd.feed': 1, 'dd.day': 1, 'push.info': 1, unlock: 1, 'wa.challenge': 1, ping: 1, 'ann.read': 1, me: 1 };
+  var RETRY = { sync: 1, hub: 1, 'to.view': 1, 'dd.feed': 1, 'dd.day': 1, 'dd.staff': 1, 'dd.photo.get': 1, 'push.info': 1, unlock: 1, 'wa.challenge': 1, ping: 1, 'ann.read': 1, me: 1 };
   function call(payload, opts) {
     opts = opts || {};
     return call1(payload, opts).then(null, function (e) {

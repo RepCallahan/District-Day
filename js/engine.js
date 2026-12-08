@@ -18,7 +18,7 @@
     stopOverhead: 6,   // minutes per stop: exit, park, plug in, leave
     maxOffRoute: 4,    // miles a charger may sit from the route
     allowCcs: true,    // allow CCS-only stations (Tesla needs a CCS1 adapter)
-    driveFactor: 1.08, // router times x this (traffic / winter)
+    driveFactor: 1.00, // router times x this (traffic / winter). v8: default 1.00 (was 1.08); a value saved in Settings is kept
     earlyBuffer: 10,   // minutes to arrive before the arrive-by time
     defaultDur: 60,    // meeting length if blank (assumption, shown in app)
     fallbackMph: 52,   // straight-line estimate speed
