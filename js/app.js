@@ -13,6 +13,17 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   function h(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function uid() { return 'm' + Math.random().toString(36).slice(2, 9); }
+  /* v10 HideDeleted: every day gets its own id (uid) when it is made or finalized. It is saved in the finalized copy, so the phone app and the
+     calendar can tell "this finalized day" from "a new day on the same date". Deleting a day adds it to state.deleted (see js/store.js). */
+  function dayUid() { return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function markDeleted(d) {
+    if (!d || !S) return;
+    if (!d.uid) d.uid = dayUid();
+    if (!Array.isArray(S.deleted)) S.deleted = [];
+    S.deleted.push({ id: String(d.id || d.date), uid: d.uid, at: Date.now() });
+    var cutoff = Date.now() - 120 * 86400000;
+    S.deleted = S.deleted.filter(function (t) { return t && t.at > cutoff; }).slice(-300);
+  }
   var ICON = {
     up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>',
     down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>',
@@ -45,14 +56,15 @@
   function newDay(date) {
     var id = date || addDays(ctToday(), 7);
     while (S.days[id] && S.days[id].meetings.length) id = addDays(id, 1);
-    var d = { id: id, date: id, title: '', start: 'home', end: 'home', vehicle: 'gas', startPct: null, meetings: [], breaks: [], charges: [], order: [], finalized: null, updatedAt: Date.now() };
+    var d = { id: id, date: id, uid: dayUid(), title: '', start: 'home', end: 'home', vehicle: 'gas', startPct: null, meetings: [], breaks: [], charges: [], order: [], finalized: null, updatedAt: Date.now() };
     S.days[id] = d; S.current = id; return d;
   }
   function sampleDay(kind) {
     var date = addDays(ctToday(), 7), d = S.days[date];
     if (d && d.meetings.length && !confirm('Replace the day planned for ' + shortDate(date) + ' with the sample?')) return;
+    if (d) markDeleted(d);   // v10: the replaced day is a deleted day
     var M = function (title, desc, wear, addr, lat, lon, time, dur, notes) { return { id: uid(), title: title, desc: desc, wear: wear, addr: addr, lat: lat, lon: lon, geoAddr: addr, geoNote: 'Sample coordinates (town center)', time: time, dur: dur, notes: notes || '' }; };
-    d = { id: date, date: date, title: kind === 'madison' ? 'SAMPLE: Madison session day' : 'SAMPLE: AD35 district day', start: 'home', end: 'home', vehicle: 'tesla', startPct: null, finalized: null, updatedAt: Date.now(), sample: true, meetings: kind === 'madison' ? [
+    d = { id: date, date: date, uid: dayUid(), title: kind === 'madison' ? 'SAMPLE: Madison session day' : 'SAMPLE: AD35 district day', start: 'home', end: 'home', vehicle: 'tesla', startPct: null, finalized: null, updatedAt: Date.now(), sample: true, meetings: kind === 'madison' ? [
       M('SAMPLE Committee briefing', 'Sample entry: briefing with committee staff.', 'Business formal', 'Madison, WI (sample address)', 43.0747, -89.3842, '11:00', 90, 'Bring the session briefing binder. Confirm the room with committee staff on arrival.'),
       M('SAMPLE Stakeholder lunch', 'Sample entry: lunch meeting with a local group.', 'Business casual', 'Madison, WI (sample address, east side)', 43.0995, -89.3300, '14:30', '', 'Confirm the guest list with the host the morning of. Leave time to walk back to the car.')
     ] : [
@@ -1419,6 +1431,7 @@
     var pack = filePack(), v = window.DDPIcs.validate(pack.ics.text);
     if (!v.ok) { alert('Calendar file failed its check: ' + v.errors.join('; ')); return; }
     var summary = publishSummary(d, p);
+    if (!d.uid) d.uid = dayUid();   // v10: this finalized copy carries the day's own id
     d.finalized = { at: Date.now(), check: v.events + ' events OK', summary: summary }; touch(d);
     if (itinPlanCache[d.id]) delete itinPlanCache[d.id];
     renderItin(); renderPlan(); renderEditorFinalize(); renderDaysList();
@@ -1525,8 +1538,8 @@
       }
       else if (t.dataset.day) { var id = t.closest('[data-did]').getAttribute('data-did'), act = t.dataset.day;
         if (act === 'open') { openEditor(id); }
-        else if (act === 'del') confirmDlg('Delete the day ' + longDate(id) + '?', function () { delete S.days[id]; if (S.current === id) S.current = Object.keys(S.days)[0] || null; touch(); renderAll(); showPlanList(); });
-        else if (act === 'dup') { var nd = JSON.parse(JSON.stringify(S.days[id])), nid = addDays(id, 7); while (S.days[nid]) nid = addDays(nid, 1); nd.id = nd.date = nid; nd.finalized = null; nd.sample = false; nd.updatedAt = Date.now(); if (!nd.breaks) nd.breaks = []; S.days[nid] = nd; touch(); renderAll(); showPlanList(); toast('Duplicated to ' + longDate(nid) + '.'); } }
+        else if (act === 'del') confirmDlg('Delete the day ' + longDate(id) + '?', function () { markDeleted(S.days[id]); delete S.days[id]; if (S.current === id) S.current = Object.keys(S.days)[0] || null; touch(); renderAll(); showPlanList(); });
+        else if (act === 'dup') { var nd = JSON.parse(JSON.stringify(S.days[id])), nid = addDays(id, 7); while (S.days[nid]) nid = addDays(nid, 1); nd.id = nd.date = nid; nd.uid = dayUid(); nd.finalized = null; nd.sample = false; nd.updatedAt = Date.now(); if (!nd.breaks) nd.breaks = []; S.days[nid] = nd; touch(); renderAll(); showPlanList(); toast('Duplicated to ' + longDate(nid) + '.'); } }
     });
     function onField(t, ev) {
       var m = findM(t); if (!m) return;
@@ -1555,7 +1568,7 @@
         var bEl2 = t.closest('.brk'), b2 = bEl2 && cur() && cur().breaks.find(function (x) { return x.id === bEl2.getAttribute('data-bid'); });
         if (b2) { writeBreakField(b2, t); touch(); if (t.getAttribute('data-bf') === 'addr') scheduleLocate(b2, true); else if (t.getAttribute('data-bf') === 'startMode' || t.getAttribute('data-bf') === 'type') renderBreaks(); else recalc(true); }
       }
-      else if (t.id === 'f-date') { if (!d || !t.value) return; var old = d.id; if (S.days[t.value] && t.value !== old) { toast('A day is already saved for that date. Opening it.'); S.current = t.value; } else { delete S.days[old]; d.id = d.date = t.value; S.days[t.value] = d; S.current = t.value; d.finalized = null; } touch(); renderAll(); recalc(true); }
+      else if (t.id === 'f-date') { if (!d || !t.value) return; var old = d.id; if (S.days[t.value] && t.value !== old) { toast('A day is already saved for that date. Opening it.'); S.current = t.value; } else { markDeleted(d); delete S.days[old]; d.id = d.date = t.value; S.days[t.value] = d; S.current = t.value; d.finalized = null; } touch(); renderAll(); recalc(true); }
       else if (t.dataset && t.dataset.end) setEnd(t.dataset.end, t.value);
       else if (t.dataset && t.dataset.slpick) slPick(t);   // v9 SavedLists
       else if (t.dataset && t.dataset.cf) { var c2 = findC(t); if (c2) { writeChargeField(c2, t); touch(); if (t.getAttribute('data-cf') === 'addr') scheduleLocate(c2, true); else recalc(true); } }
@@ -1722,6 +1735,8 @@
     var backend = Store.backend();
     if (!backend || typeof backend.finalize !== 'function') return Promise.resolve();
     summary = Object.assign({}, summary, {
+      dayUid: d.uid || '',   // v10: lets the District Day script tell this day from a new day on the same date
+      finAt: (d.finalized && d.finalized.at) || null,
       startAddr: locOf(d, 'start').addr,
       endAddr: locOf(d, 'end').addr,
       startLabel: locOf(d, 'start').label,
@@ -1749,7 +1764,7 @@
     var staffP = pack.staff.data instanceof Blob ? blobToB64(pack.staff.data) : Promise.resolve(pack.staff.data);
     return Promise.all([clerkP, staffP]).then(function (parts) {
       return backend.finalize({
-        day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, preparedBy: settings().preparedBy },
+        day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, uid: d.uid || '', preparedBy: settings().preparedBy },
         summary: summary,
         files: { clerk: parts[0], staff: parts[1] }   // v8: no calendar file to Drive (old .ics files there are left alone)
       });
@@ -1832,7 +1847,7 @@
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
-      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v9-SavedLists', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v10-HideDeleted', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,

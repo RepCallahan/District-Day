@@ -263,7 +263,8 @@
   function enterMain(withLoader, fastPay) {
     S.me = S.me || A.ls('me');
     S.hub = A.ls('cache.hub'); S.feed = A.ls('cache.feed'); S.to = A.ls('cache.to'); S.days = A.ls('cache.days') || {};
-    S.tab = A.ls('tab') || 'hub'; if (['hub', 'cal', 'off', 'day', 'set'].indexOf(S.tab) < 0) S.tab = 'hub';
+    S.tab = 'hub';                                                 // v21: every open and every unlock starts on Overview; a push link (#go=) still wins in applyGo
+    if (S.loadedOnce && typingOrBusy() && !S.go) { const t = A.ls('tab'); if (['cal', 'off', 'day', 'set'].indexOf(t) >= 0) S.tab = t; }   // v21: still in the middle of something: keep that tab
     show('scr-main'); setTab(S.tab, true);
     offlineBar();
     renderAll();
@@ -278,6 +279,18 @@
     flushArrivals();
     applyGo(); setTimeout(pushSync, 4000); outboxCheck();
   }
+  /* v21 */
+  function typingOrBusy() {
+    if (!$('#sheet-wrap').hidden || !$('#doc-wrap').hidden) return true;
+    var a = document.activeElement; return !!(a && a !== document.body && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable));
+  }
+  function pushLinkRecent() { return !!(S.go || Date.now() - (S.goAt || 0) < 4000); }
+  function overviewOnReturn() {
+    if (pushLinkRecent()) return;
+    if (typingOrBusy()) return;           // protect unsaved input: not now; the next return to the front goes to Overview once he is done
+    if (S.tab !== 'hub') setTab('hub');
+  }
+  window.addEventListener('pageshow', function (e) { if (e && e.persisted && !document.hidden && !$('#scr-main').hidden) overviewOnReturn(); });   // v21: restored from the phone's back/forward cache
   /* v4: background refresh never runs while someone is in the middle of something (a sheet or document is open, or a field is being typed in). */
   function editing() {
     if (!$('#sheet-wrap').hidden || !$('#doc-wrap').hidden) return true;
@@ -1974,7 +1987,7 @@
   // Tapping a notification opens the right tab (after the PIN, if the app was locked).
   function applyGo() {
     var g = S.go; if (!g || $('#scr-main').hidden) return;
-    S.go = ''; if (g === 'hub' || g === 'off' || g === 'day' || g === 'cal') { closeSheet(); setTab(g); }
+    S.go = ''; S.goAt = Date.now(); if (g === 'hub' || g === 'off' || g === 'day' || g === 'cal') { closeSheet(); setTab(g); }
   }
   function openSettings() {
     var me = S.me || A.ls('me') || {};
@@ -2404,7 +2417,11 @@
   });
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { S.hiddenAt = Date.now(); return; }
-    if ($('#scr-main').hidden) return;
+    /* v21: every time the app comes back to the front -> Overview, however short the time away (quick switch, unlock).
+       Exceptions: a push link (#go=) opens its own page; while a sheet or document is open or a field is being typed in, stay put and go to Overview the next time the app comes to the front once that is done. */
+    S.hiddenAt = 0;
+    if ($('#scr-main').hidden) return;                            // locked: the unlock (enterMain) opens on Overview
+    overviewOnReturn();
     markRead();
     POP.session = {}; setTimeout(popCheck, 1200);                // v14: back on screen: an unconfirmed required announcement shows again
     if (S.drive && !S.wake && 'wakeLock' in navigator) navigator.wakeLock.request('screen').then(function (w) { S.wake = w; }, function () {});
