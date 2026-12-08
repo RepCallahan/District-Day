@@ -104,6 +104,7 @@
     $$('.nav-btn[data-section]').forEach(function (b) { var on = b.getAttribute('data-section') === sec; b.classList.toggle('is-active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     if (sec === 'plan') showPlanList();
     if (sec === 'itin') { ensureItinId(); renderItin(); if (itinId) loadItinPlan(itinId); else scheduleMapFit(); } if (sec === 'settings') renderSettings();
+    if (sec === 'chargers') slRenderPage('charger'); if (sec === 'meetlocs') slRenderPage('meet');   // v9
     var m = $('#main'); if (m) m.scrollTop = 0;
   }
   function showPlanList() {
@@ -349,6 +350,191 @@
      exact v6 placement, so old saved days load and print the same. Collapsed state is UI-only. */
   function ensureCharges(d) { if (d && !d.charges) d.charges = []; return d && d.charges ? d.charges : []; }
   function placesList() { var s = (S && S.settings) || {}; return Array.isArray(s.places) ? s.places : []; }
+  /* ---------- v9 SavedLists: Chargers page and Meeting locations page ----------
+     Two SEPARATE shared lists in the planner settings blob (same place as saved start/end locations):
+       settings.savedChargers  / settings.savedChargersHidden    (charging stops only)
+       settings.savedMeetLocs  / settings.savedMeetLocsHidden    (meetings only)
+     Entry: { id, name, addr, lat, lon, geoNote, geoApprox, addedAt, updatedAt }. Hidden: [address keys] of list entries removed,
+     so a stop in an older day does not bring a removed entry back. The lists never change a day: picking copies name/address/
+     coordinates into the stop; editing or removing a list entry only edits the list. Seed (read-only): charging stops already in
+     stored days appear on Chargers, meetings on Meeting locations, until edited or removed. */
+  var SL = {
+    charger: { saved: 'savedChargers', hidden: 'savedChargersHidden', box: '#sl-chargers', one: 'charger', many: 'saved chargers', page: 'chargers' },
+    meet: { saved: 'savedMeetLocs', hidden: 'savedMeetLocsHidden', box: '#sl-meetlocs', one: 'meeting location', many: 'saved meeting locations', page: 'meetlocs' }
+  };
+  function slKey(addr) { return String(addr || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+  function slSettings(kind) {
+    var k = SL[kind]; if (!S.settings) S.settings = {};
+    if (!Array.isArray(S.settings[k.saved])) S.settings[k.saved] = [];
+    if (!Array.isArray(S.settings[k.hidden])) S.settings[k.hidden] = [];
+    return S.settings;
+  }
+  function slSeed(kind) {   // read-only scan of stored days
+    var out = [], seen = {};
+    Object.keys((S && S.days) || {}).sort().forEach(function (dk) {
+      var d = S.days[dk]; if (!d) return;
+      var items = kind === 'charger' ? (Array.isArray(d.charges) ? d.charges : []) : (Array.isArray(d.meetings) ? d.meetings : []);
+      items.forEach(function (x) {
+        var addr = String((x && x.addr) || '').trim(), key = slKey(addr);
+        if (!key || seen[key]) return;
+        seen[key] = 1;
+        var name = kind === 'meet' && String(x.title || '').trim() ? String(x.title).trim() : addr;
+        out.push({ id: 'seed:' + kind + ':' + key, name: name, addr: addr, lat: x.lat == null ? null : x.lat, lon: x.lon == null ? null : x.lon, geoNote: x.geoNote || '', geoApprox: !!x.geoApprox, seed: true });
+      });
+    });
+    return out;
+  }
+  function slList(kind) {
+    var k = SL[kind], s = (S && S.settings) || {};
+    var saved = Array.isArray(s[k.saved]) ? s[k.saved] : [], hidden = Array.isArray(s[k.hidden]) ? s[k.hidden] : [];
+    var byKey = {}, order = [];
+    saved.forEach(function (c) { var key = slKey(c.addr) || ('id:' + c.id); if (byKey[key]) return; byKey[key] = c; order.push(key); });
+    slSeed(kind).forEach(function (c) { var key = slKey(c.addr); if (byKey[key] || hidden.indexOf(key) >= 0) return; byKey[key] = c; order.push(key); });
+    return order.map(function (key) { return byKey[key]; }).filter(function (c) { return hidden.indexOf(slKey(c.addr)) < 0; })
+      .sort(function (a, b) { return String(a.name || a.addr).localeCompare(String(b.name || b.addr)); });
+  }
+  function slFind(kind, id) { var l = slList(kind); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function slUpsert(kind, entry, matchAddr) {   // writes a list entry (never a day). matchAddr: address key to replace (edit of a seeded entry)
+    var st = slSettings(kind), k = SL[kind], key = slKey(matchAddr == null ? entry.addr : matchAddr), found = null;
+    st[k.saved].forEach(function (c) { if (slKey(c.addr) === key) found = c; });
+    if (found) { ['name', 'addr', 'lat', 'lon', 'geoNote', 'geoApprox'].forEach(function (f) { if (f in entry) found[f] = entry[f]; }); found.updatedAt = Date.now(); }
+    else { entry.id = entry.id && entry.id.indexOf('seed:') !== 0 ? entry.id : (kind === 'charger' ? 'ch' : 'ml') + uid(); entry.addedAt = entry.addedAt || Date.now(); st[k.saved].push(entry); }
+    var hi = st[k.hidden].indexOf(slKey(entry.addr)); if (hi >= 0) st[k.hidden].splice(hi, 1);
+    return found || entry;
+  }
+  function slSaveOnly() { noteEdit(); setSync('saving'); Store.save(); }   // saves settings without touching any day's updatedAt
+  function slIsKind(kind, x) {
+    var d = cur(); if (!d || !x) return false;
+    return kind === 'charger' ? !!(Array.isArray(d.charges) && d.charges.indexOf(x) >= 0) : !!(Array.isArray(d.meetings) && d.meetings.indexOf(x) >= 0);
+  }
+  function slRemember(kind, x) {   // a charging stop / meeting whose location was found is added to ITS OWN list once
+    var addr = String((x && x.addr) || '').trim(), key = slKey(addr);
+    if (!key) return false;
+    var list = slList(kind), i, have = null;
+    for (i = 0; i < list.length; i++) if (slKey(list[i].addr) === key) have = list[i];
+    if (have && !(have.lat == null && x.lat != null)) return false;
+    if (have && have.seed) return false;   // already shown from an older day
+    var name = have ? (have.name || addr) : (kind === 'meet' && String(x.title || '').trim() ? String(x.title).trim() : addr);
+    slUpsert(kind, { name: name, addr: addr, lat: x.lat, lon: x.lon, geoNote: x.geoNote || '', geoApprox: !!x.geoApprox });
+    slSaveOnly(); slRenderAll();
+    return true;
+  }
+  function slPickerHtml(kind, x) {
+    var list = slList(kind), key = slKey(x.addr), k = SL[kind];
+    var opts = '<option value="">' + (list.length ? (kind === 'charger' ? 'Choose a saved charger\u2026' : 'Choose a saved meeting location\u2026') : 'No ' + k.many + ' yet') + '</option>' +
+      list.map(function (c) {
+        var nm = c.name || c.addr, extra = (c.addr && slKey(nm) !== slKey(c.addr)) ? ' \u2014 ' + c.addr : '';
+        return '<option value="' + h(c.id) + '"' + (key && slKey(c.addr) === key ? ' selected' : '') + '>' + h(nm + extra) + '</option>';
+      }).join('');
+    var label = kind === 'charger' ? 'Saved charger' : 'Saved meeting location';
+    var hint = kind === 'charger' ? 'optional \u2014 pick one, or type a new location under Location; a new one is saved to Chargers'
+      : 'optional \u2014 fills in the address (and the meeting title only if it is blank); a new meeting address is saved to Meeting locations';
+    return '<div class="field sl-pick"><label>' + label + ' <span class="opt">' + hint + '</span></label>' +
+      '<select data-slpick="' + kind + '"' + (list.length ? '' : ' disabled') + '>' + opts + '</select></div>';
+  }
+  function slSyncInputs(el, attrs) {   // put data values into the inputs before renderDayPlan() reads the inputs back
+    Object.keys(attrs).forEach(function (a) { var inp = el.querySelector('[' + a + ']'); if (inp) inp.value = attrs[a] == null ? '' : attrs[a]; });
+  }
+  function slPick(sel) {
+    var kind = sel.getAttribute('data-slpick'), d = cur(); if (!d) return;
+    var loc = slFind(kind, sel.value); if (!loc) return;
+    flushMeetings(); flushBreaks(); flushCharges();
+    if (kind === 'charger') {
+      var ce = sel.closest('.chg[data-cid]'); var c = ce && (d.charges || []).filter(function (x) { return x.id === ce.getAttribute('data-cid'); })[0]; if (!c) return;
+      c.addr = loc.addr || loc.name || '';
+      c.lat = loc.lat == null ? null : loc.lat; c.lon = loc.lon == null ? null : loc.lon;
+      c.geoAddr = c.lat == null ? '' : c.addr; c.geoNote = loc.geoNote || ''; c.geoApprox = !!loc.geoApprox; c.geoSeq = (c.geoSeq || 0) + 1;
+      slSyncInputs(ce, { 'data-cf="addr"': c.addr });
+      touch(); renderDayPlan(); recalc(true);
+      if (c.lat == null) scheduleLocate(c, true);
+    } else {
+      var me = sel.closest('.meeting[data-mid]'); var m = me && d.meetings.filter(function (x) { return x.id === me.getAttribute('data-mid'); })[0]; if (!m) return;
+      if (String(loc.name || '').trim() && !String(m.title || '').trim()) m.title = loc.name;   // v9b: fill the title from the saved name only if the title is blank; a typed title is never overwritten. Name, address and coordinates only; description, notes, wear, time and length stay as they were
+      m.addr = loc.addr || '';
+      m.lat = loc.lat == null ? null : loc.lat; m.lon = loc.lon == null ? null : loc.lon;
+      m.geoAddr = m.lat == null ? '' : m.addr; m.geoNote = loc.geoNote || ''; m.geoApprox = !!loc.geoApprox; m.geoSeq = (m.geoSeq || 0) + 1;
+      slSyncInputs(me, { 'data-f="title"': m.title, 'data-f="addr"': m.addr });
+      touch(); renderDayPlan(); recalc(true);
+      if (m.lat == null) scheduleLocate(m, true);
+    }
+  }
+
+  /* pages */
+  var slEdit = null;   // { kind, id } of the list entry being edited
+  function slRenderAll() { slRenderPage('charger'); slRenderPage('meet'); }
+  function slRenderPage(kind) {
+    var k = SL[kind], box = $(k.box); if (!box) return;
+    var list = slList(kind);
+    var html = list.map(function (c) {
+      var nm = c.name || c.addr, sub = (c.addr && slKey(nm) !== slKey(c.addr)) ? c.addr : '';
+      var badge = c.lat == null ? ' <span class="badge off">Not located</span>' : (isApprox(c) ? ' <span class="badge ovr">Approximate</span>' : '');
+      if (slEdit && slEdit.kind === kind && slEdit.id === c.id) {
+        return '<div class="saved-item sl-editing"><div class="grid2" style="flex:1 1 auto">' +
+          '<div class="field"><label>Name</label><input type="text" data-sl-edit-name value="' + h(nm) + '"></div>' +
+          '<div class="field"><label>Address</label><input type="text" data-sl-edit-addr value="' + h(c.addr) + '"></div></div>' +
+          '<div class="saved-acts"><button type="button" class="primary sm-btn" data-sl-save="' + kind + '" data-id="' + h(c.id) + '">Save</button><button type="button" class="ghost sm-btn" data-sl-cancel="1">Cancel</button></div></div>';
+      }
+      return '<div class="saved-item"><div><div class="nm">' + h(nm) + badge + '</div>' + (sub ? '<div class="e-sub">' + h(sub) + '</div>' : '') + '</div>' +
+        '<div class="saved-acts"><button type="button" class="ghost sm-btn" data-sl-edit="' + kind + '" data-id="' + h(c.id) + '">Edit</button>' +
+        '<button type="button" class="icon-btn del" data-sl-remove="' + kind + '" data-id="' + h(c.id) + '" title="Remove from ' + k.many + '">' + ICON.del + '</button></div></div>';
+    }).join('');
+    if (!list.length) html = '<p class="muted small-note" style="margin:0">No ' + k.many + ' yet. Add one above, or add a ' + (kind === 'charger' ? 'charging stop' : 'meeting') + ' with a location in a day.</p>';
+    box.innerHTML = html + '<p class="muted small-note">' + (kind === 'charger' ? 'Charging stops' : 'Meetings') + ' in days that already use one of these keep their own name and address when it is edited or removed here.</p>';
+    var inp = $('[data-sl-edit-name]', box); if (inp) inp.focus();
+  }
+  function slStatus(kind, text, cls) {
+    var el = $('#sl-add-status-' + kind); if (!el) return;
+    el.textContent = text || ''; el.className = 'badge ' + (cls || 'off'); el.hidden = !text;
+  }
+  function slAdd(kind) {
+    var n = $('#sl-add-name-' + kind), a = $('#sl-add-addr-' + kind);
+    var name = n ? n.value.trim() : '', addr = a ? a.value.trim() : '';
+    if (!addr) { toast('Type the address first.'); if (a) a.focus(); return; }
+    var key = slKey(addr), list = slList(kind), i;
+    for (i = 0; i < list.length; i++) if (slKey(list[i].addr) === key) { toast('That address is already on this list.'); return; }
+    slStatus(kind, 'Locating\u2026', 'off');
+    geocode(addr).then(function (r) {
+      slUpsert(kind, { name: name || addr, addr: addr, lat: r ? r.lat : null, lon: r ? r.lon : null, geoNote: r ? geoNoteOf(r) : 'Couldn\u2019t find, check address', geoApprox: !!(r && (r.approx || r.partial)) });
+      slSaveOnly(); if (n) n.value = ''; if (a) a.value = '';
+      slStatus(kind, r ? (r.approx || r.partial ? 'Added. Approximate, check address' : 'Added. Located') : 'Added. Couldn\u2019t find the address', r && !(r.approx || r.partial) ? 'ok' : 'ovr');
+      slRenderPage(kind); if (cur()) renderDayPlan();
+    }, function () {
+      slUpsert(kind, { name: name || addr, addr: addr, lat: null, lon: null, geoNote: 'Couldn\u2019t find, check address', geoApprox: false });
+      slSaveOnly(); slStatus(kind, 'Added. Address lookup failed', 'ovr'); slRenderPage(kind);
+    });
+  }
+  function slSaveEdit(kind, id) {
+    var c = slFind(kind, id); if (!c) return;
+    var panel = $(SL[kind].box), n = $('[data-sl-edit-name]', panel), a = $('[data-sl-edit-addr]', panel);
+    var name = n ? n.value.trim() : '', addr = a ? a.value.trim() : '';
+    if (!name && !addr) { toast('Type a name or address first.'); return; }
+    var oldAddr = c.addr, addrChanged = slKey(addr) !== slKey(oldAddr);
+    var entry = { name: name || addr, addr: addr || oldAddr };
+    if (!addrChanged) { entry.lat = c.lat == null ? null : c.lat; entry.lon = c.lon == null ? null : c.lon; entry.geoNote = c.geoNote || ''; entry.geoApprox = !!c.geoApprox; }
+    else { entry.lat = null; entry.lon = null; entry.geoNote = ''; entry.geoApprox = false; }
+    slUpsert(kind, entry, oldAddr);
+    if (addrChanged) {   // edited a seeded entry's address: hide the old address so the older day does not list it again
+      var stH = slSettings(kind), ok = slKey(oldAddr);
+      if (ok && stH[SL[kind].hidden].indexOf(ok) < 0) stH[SL[kind].hidden].push(ok);
+    }
+    slEdit = null; slSaveOnly(); slRenderPage(kind); if (cur()) renderDayPlan();
+    if (addrChanged && entry.addr) {
+      geocode(entry.addr).then(function (r) {
+        slUpsert(kind, { lat: r ? r.lat : null, lon: r ? r.lon : null, geoNote: r ? geoNoteOf(r) : 'Couldn\u2019t find, check address', geoApprox: !!(r && (r.approx || r.partial)) }, entry.addr);
+        slSaveOnly(); slRenderPage(kind);
+      }, function () {});
+    }
+  }
+  function slRemove(kind, id) {
+    var c = slFind(kind, id); if (!c) return;
+    confirmDlg('Remove \u201c' + (c.name || c.addr) + '\u201d from ' + SL[kind].many + '? Days that already use it keep it.', function () {
+      var st = slSettings(kind), k = SL[kind], key = slKey(c.addr);
+      st[k.saved] = st[k.saved].filter(function (x) { return slKey(x.addr) !== key; });
+      if (key && st[k.hidden].indexOf(key) < 0) st[k.hidden].push(key);
+      if (slEdit && slEdit.id === id) slEdit = null;
+      slSaveOnly(); slRenderPage(kind); if (cur()) renderDayPlan();
+    }, 'Remove');
+  }
   function findPlace(id) { var l = placesList(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
   function locOf(d, which) {
     var key = d && d[which];
@@ -478,7 +664,8 @@
     var top = '<div class="entry-top"><div class="e-titlerow">' + badge + geoBadgeFor(x) + '</div><div class="e-tools"><span class="calc" data-calc="' + it.id + '"></span><div class="icon-row">' + chev(true) + del + '</div></div></div>';
     var body;
     if (it.kind === 'meeting') {
-      body = '<div class="grid2"><div class="field"><label>Meeting title</label><input type="text" data-f="title" value="' + h(x.title) + '" placeholder="e.g. Chamber lunch"></div>' +
+      body = slPickerHtml('meet', x) +   // v9 SavedLists
+        '<div class="grid2"><div class="field"><label>Meeting title</label><input type="text" data-f="title" value="' + h(x.title) + '" placeholder="e.g. Chamber lunch"></div>' +
         '<div class="field"><label>Meeting address</label><input type="text" data-f="addr" value="' + h(x.addr) + '" placeholder="Street, city, WI"></div></div>' +
         '<div class="field"><label>Description</label><textarea class="sm" data-f="desc" placeholder="What is the meeting about?">' + h(x.desc) + '</textarea></div>' +
         '<div class="field"><label>Notes <span class="opt">staff only — on the staff sheet, not the clerk PDF</span></label><textarea class="sm" data-f="notes" placeholder="What staff should remember for this stop">' + h(x.notes) + '</textarea></div>' +
@@ -486,7 +673,8 @@
         '<div class="field"><label>Arrive by</label><input type="time" data-f="time" value="' + h(x.time) + '"></div>' +
         '<div class="field"><label>Length (min) <span class="opt">optional</span></label><input type="number" min="5" step="5" data-f="dur" value="' + h(x.dur) + '" placeholder="' + settings().defaultDur + ' assumed"></div></div>';
     } else if (it.kind === 'charge') {
-      body = '<div class="grid2"><div class="field"><label>Length (min)</label><input type="number" min="5" step="5" data-cf="dur" value="' + h(x.dur) + '" placeholder="30"></div>' +
+      body = slPickerHtml('charger', x) +   // v9 SavedLists
+        '<div class="grid2"><div class="field"><label>Length (min)</label><input type="number" min="5" step="5" data-cf="dur" value="' + h(x.dur) + '" placeholder="30"></div>' +
         '<div class="field"><label>Location <span class="opt">optional — blank stays at the previous stop</span></label><input type="text" data-cf="addr" value="' + h(x.addr) + '" placeholder="Charger name or address"></div></div>' +
         '<div class="field"><label>Note <span class="opt">optional — staff sheet and calendar only</span></label><input type="text" data-cf="notes" value="' + h(x.notes) + '" placeholder="e.g. Supercharger behind the Kwik Trip"></div>';
     } else {
@@ -905,9 +1093,11 @@
         m.lat = r.lat; m.lon = r.lon; m.geoAddr = q;
         m.geoNote = geoNoteOf(r); m.geoApprox = !!(r.approx || r.partial);
         setGeoBadge(m, m.geoApprox ? 'approx' : 'ok', m.geoNote);
+        if (slIsKind('charger', m)) slRemember('charger', m); else if (slIsKind('meet', m)) slRemember('meet', m);   // v9 SavedLists
       } else {
         m.lat = m.lon = null; m.geoAddr = q; m.geoNote = 'Couldn\u2019t find, check address';
         setGeoBadge(m, 'bad', m.geoNote);
+        if (slIsKind('charger', m)) slRemember('charger', m); else if (slIsKind('meet', m)) slRemember('meet', m);   // v9: saved to its list without coordinates (Not located)
       }
       touch(); recalc(true);
     }, function () {
@@ -1298,6 +1488,11 @@
       else if (t.id === 'btn-add-charge') addItem('charge');
       else if (t.id === 'btn-manual-charge') { var dm = cur(); if (!dm) return; ensureCharges(dm); touch(); renderDayPlan(); recalc(true); }
       else if (t.dataset.saveloc) saveLocation(t.dataset.saveloc);
+      else if (t.dataset.slAdd) slAdd(t.dataset.slAdd);
+      else if (t.dataset.slEdit) { slEdit = { kind: t.dataset.slEdit, id: t.dataset.id }; slRenderPage(t.dataset.slEdit); }
+      else if (t.dataset.slCancel) { var ek = slEdit && slEdit.kind; slEdit = null; if (ek) slRenderPage(ek); }
+      else if (t.dataset.slSave) slSaveEdit(t.dataset.slSave, t.dataset.id);
+      else if (t.dataset.slRemove) slRemove(t.dataset.slRemove, t.dataset.id);
       else if (t.dataset.delplace) { var pid = t.dataset.delplace, pl = findPlace(pid); if (!pl) return; confirmDlg('Remove \u201c' + pl.label + '\u201d from the saved list? Days that already use it keep the address.', function () { S.settings.places = placesList().filter(function (x) { return x.id !== pid; }); touch(); renderSettings(); if (cur()) renderDayPlan(); }, 'Remove'); }
       else if (t.id === 'btn-new') { newDay(); touch(); renderAll(); openEditor(S.current); }
       else if (t.id === 'btn-save-day') saveAndReturn();
@@ -1362,6 +1557,7 @@
       }
       else if (t.id === 'f-date') { if (!d || !t.value) return; var old = d.id; if (S.days[t.value] && t.value !== old) { toast('A day is already saved for that date. Opening it.'); S.current = t.value; } else { delete S.days[old]; d.id = d.date = t.value; S.days[t.value] = d; S.current = t.value; d.finalized = null; } touch(); renderAll(); recalc(true); }
       else if (t.dataset && t.dataset.end) setEnd(t.dataset.end, t.value);
+      else if (t.dataset && t.dataset.slpick) slPick(t);   // v9 SavedLists
       else if (t.dataset && t.dataset.cf) { var c2 = findC(t); if (c2) { writeChargeField(c2, t); touch(); if (t.getAttribute('data-cf') === 'addr') scheduleLocate(c2, true); else recalc(true); } }
     });
     document.addEventListener('focusout', function (e) {
@@ -1636,7 +1832,7 @@
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
-      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v8-NotesPhotos', staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v9-SavedLists', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,

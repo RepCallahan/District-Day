@@ -180,3 +180,8 @@
 .geo-status[data-relocate] { cursor: pointer; }
 /* v8: keep the route map (Leaflet + MapLibre layers) under dialogs and the photo viewer */
 .leaflet-container { isolation: isolate; }
+
+/* v9 SavedLists: Chargers and Meeting locations pages, and the saved-location picker on charging stops and meetings. Existing styles reused. */
+.sl-pick { margin-bottom: 12px; }
+.saved-acts { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; }
+.saved-item.sl-editing { align-items: end; flex-wrap: wrap; }

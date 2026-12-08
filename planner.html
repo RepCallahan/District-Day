@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="./css/office-hub-timeoff.css?v=5">
 <link rel="stylesheet" href="./css/leaflet.css?v=5">
 <link rel="stylesheet" href="./css/maplibre-gl.css?v=5">
-<link rel="stylesheet" href="./css/planner.css?v=8">
+<link rel="stylesheet" href="./css/planner.css?v=9">
 <style>
   /* Loading screen: inline so it paints before any script or stylesheet loads. */
   #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -38,6 +38,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Plan day</button>
       <button type="button" class="nav-btn" data-section="itin">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.5"/></svg>Itinerary</button>
+      <button type="button" class="nav-btn" data-section="chargers">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>Chargers</button>
+      <button type="button" class="nav-btn" data-section="meetlocs">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>Meeting locations</button>
       <button type="button" class="nav-btn" data-section="settings">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</button>
     </nav>
@@ -107,6 +111,26 @@
     </section>
 
 
+    <section class="app-section" data-section-panel="chargers" hidden>
+      <div class="page-head"><div><h1>Chargers</h1><p class="page-sub">Saved chargers for charging stops. Only charging stops pick from this list.</p></div></div>
+      <div class="card"><h2>Add a charger</h2>
+        <div class="grid2"><div class="field"><label>Name</label><input type="text" id="sl-add-name-charger" placeholder="e.g. Tesla Supercharger, Wausau"></div>
+          <div class="field"><label>Address</label><input type="text" id="sl-add-addr-charger" placeholder="Street, city, WI"></div></div>
+        <div class="row-actions"><button type="button" class="primary" data-sl-add="charger">Add</button><span class="badge off" id="sl-add-status-charger" hidden></span></div>
+      </div>
+      <div class="card"><h2>Chargers</h2><div class="saved-list" id="sl-chargers"></div></div>
+    </section>
+
+    <section class="app-section" data-section-panel="meetlocs" hidden>
+      <div class="page-head"><div><h1>Meeting locations</h1><p class="page-sub">Saved places for meetings. Only meetings pick from this list.</p></div></div>
+      <div class="card"><h2>Add a meeting location</h2>
+        <div class="grid2"><div class="field"><label>Name</label><input type="text" id="sl-add-name-meet" placeholder="e.g. Chamber office"></div>
+          <div class="field"><label>Address</label><input type="text" id="sl-add-addr-meet" placeholder="Street, city, WI"></div></div>
+        <div class="row-actions"><button type="button" class="primary" data-sl-add="meet">Add</button><span class="badge off" id="sl-add-status-meet" hidden></span></div>
+      </div>
+      <div class="card"><h2>Meeting locations</h2><div class="saved-list" id="sl-meetlocs"></div></div>
+    </section>
+
     <section class="app-section" data-section-panel="settings" hidden>
       <div class="page-head"><div><h1>Settings</h1><p class="page-sub">Assumptions behind the estimates. Changes apply to the day you are planning right away.</p></div></div>
       <div class="card"><h2>Routing assumptions</h2><div class="grid2" id="set-fields"></div></div>
@@ -141,6 +165,6 @@
 <script src="./js/ics.js?v=5"></script>
 <script src="./js/clerk-fonts-logo-v6.js?v=6"></script>
 <script src="./js/pdf-v6-ClerkFormat.js?v=6"></script>
-<script src="./js/app.js?v=8"></script>
+<script src="./js/app.js?v=9"></script>
 </body>
 </html>
