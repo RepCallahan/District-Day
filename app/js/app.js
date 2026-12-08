@@ -496,6 +496,42 @@
 
   /* ---------- District Day tab ---------- */
   function locOf(v) { v = String(v || '').toLowerCase(); return (v === 'pr' || v.indexOf('park') >= 0) ? LOCS.pr : LOCS.home; }
+  /* v16 SavedPlaces: planner v7 lets a day start or end at a saved place or a custom address. The phone is sent the
+     start/end key (a place id or 'custom') but not the name. Home and park-and-ride keys behave exactly as before.
+     Name: the label stored in the planner's finalized copy (d.finalized.summary), if the phone ever receives it,
+     else the label of the last drive into the end, else (custom address with no name) the address itself.
+     Address: the Days-sheet start/end address the phone already gets. Map pin: coordinates if sent, else the start
+     borrows the first located stop and the end the last located stop (the planner does the same for blank stops). */
+  function isBuiltIn(v) { v = String(v || '').toLowerCase(); return !v || v === 'home' || v === 'pr' || v.indexOf('park') >= 0; }
+  function finSummary(d) { return (d && d.finalized && d.finalized.summary) || (d && d.summary) || {}; }
+  function locOfDay(d, which) {
+    var key = d ? d[which] : '';
+    if (isBuiltIn(key)) return locOf(key);
+    var fs = finSummary(d), items = (d && d.items) || [];
+    var addr = String((d && d[which + 'Addr']) || fs[which + 'Addr'] || '').trim();
+    var label = String(fs[which + 'Label'] || (typeof fs[which] === 'string' ? fs[which] : '') || '').trim();
+    if (!label && which === 'end') {
+      for (var i = items.length - 1; i >= 0; i--) if (items[i] && items[i].k === 'drive' && items[i].to) { label = String(items[i].to).trim(); break; }
+    }
+    if (label === 'Custom address') label = '';
+    if (!label) label = addr || 'Custom address';
+    var lat = fs[which + 'Lat'], lon = fs[which + 'Lon'], pinApprox = false;
+    if (typeof lat !== 'number' || typeof lon !== 'number') {
+      var stops = items.filter(function (it) { return it && (it.k === 'meeting' || it.k === 'charge' || it.k === 'break') && typeof it.lat === 'number' && typeof it.lon === 'number'; });
+      var near = which === 'start' ? stops[0] : stops[stops.length - 1];
+      if (near) { lat = near.lat; lon = near.lon; } else { lat = LOCS.home.lat; lon = LOCS.home.lon; }
+      pinApprox = true;
+    }
+    return { label: label, addr: addr, lat: lat, lon: lon, custom: true, pinApprox: pinApprox };
+  }
+  function driveTo(it, M) {   // v16: the drive into an unnamed custom End says "Custom address"; show the end address instead
+    var to = it.to || 'next stop', items = M.items, last = null;
+    for (var i = items.length - 1; i >= 0; i--) if (items[i] && items[i].k === 'drive') { last = items[i]; break; }
+    if (it === last && M.end.custom && String(to).trim() === 'Custom address' && M.end.addr) return M.end.addr;
+    return to;
+  }
+  function addrLine(L) { return (L.custom && L.addr && L.addr === L.label) ? '' : '<div class="ts">' + esc(L.addr) + '</div>'; }   // v16: no repeated address when the place has no name
+  function routePt(L) { return (L.custom && L.addr) ? encodeURIComponent(L.addr) : (L.lat + ',' + L.lon); }
   function dayModel(d) {
     var items = (d.items || []).map(function (x) { return Object.assign({}, x); }), meetings = [], leaveFor = null, n = 0;
     items.forEach(function (it) {
@@ -505,7 +541,7 @@
     });
     var arr = Object.assign({}, (d.arrivals || {}), (A.ls('arrivals') || {})[d.id] || {});
     meetings.forEach(function (m) { m.arrived = arr['arr-' + m.key] || null; });
-    return { items: items, meetings: meetings, start: locOf(d.start), end: locOf(d.end) };
+    return { items: items, meetings: meetings, start: locOfDay(d, 'start'), end: locOfDay(d, 'end') };
   }
   function nextMeeting(M, t) { return M.meetings.filter(function (m) { return !m.arrived && (m.departAt == null || t < m.departAt); })[0] || null; }
   function appleMaps(lat, lon, label, addr) {
@@ -530,7 +566,7 @@
       var endT = fT(d.arriveEnd);
       return '<div class="hero"><p class="eyebrow">' + (m < (d.arriveEnd || 0) ? 'Last stop done' : 'Day complete') + '</p><h2>Drive ' + esc(M.end.label === 'Home' ? 'home' : 'to ' + M.end.label) + '</h2>' +
         '<p class="big">' + esc(endT.replace(/ (AM|PM)$/, '')) + '<small>' + esc((endT.match(/AM|PM/) || [''])[0]) + '</small></p><p class="sub">expected arrival · ' + esc(M.end.addr) + '</p>' +
-        '<div class="actions" style="grid-template-columns:1fr"><a class="btn on-navy" href="' + esc(appleMaps(M.end.lat, M.end.lon, M.end.label)) + '" target="_blank" rel="noopener">Navigate</a></div></div>';
+        '<div class="actions" style="grid-template-columns:1fr"><a class="btn on-navy" href="' + esc(M.end.custom && M.end.pinApprox ? appleMaps(null, null, M.end.label, M.end.addr) : appleMaps(M.end.lat, M.end.lon, M.end.label)) + '" target="_blank" rel="noopener">Navigate</a></div></div>';
     }
     var before = nx.leaveBy != null && m < nx.leaveBy;
     var target = before ? nx.leaveBy : nx.by, left = target - m;
@@ -546,9 +582,9 @@
   }
   function timelineHtml(d, M) {
     var rows = [], isToday = d.date === today();
-    rows.push('<li class="k-start"><div class="t">' + esc(fT(d.leaveAt)) + '</div><div class="dot"></div><div><div class="tt">Leave ' + esc(M.start.label) + '</div><div class="ts">' + esc(M.start.addr) + '</div></div></li>');
+    rows.push('<li class="k-start"><div class="t">' + esc(fT(d.leaveAt)) + '</div><div class="dot"></div><div><div class="tt">Leave ' + esc(M.start.label) + '</div>' + addrLine(M.start) + '</div></li>');
     M.items.forEach(function (it) {
-      if (it.k === 'drive') rows.push('<li class="k-drive"><div class="t"></div><div class="dot"></div><div><div class="tt">Drive to ' + esc(it.to || 'next stop') + ' · ' + esc(fDur((it.end || 0) - (it.at || 0))) + (it.miles ? ' · ' + it.miles + ' mi' : '') + '</div></div></li>');
+      if (it.k === 'drive') rows.push('<li class="k-drive"><div class="t"></div><div class="dot"></div><div><div class="tt">Drive to ' + esc(driveTo(it, M)) + ' · ' + esc(fDur((it.end || 0) - (it.at || 0))) + (it.miles ? ' · ' + it.miles + ' mi' : '') + '</div></div></li>');
       else if (it.k === 'meeting') rows.push('<li class="k-meeting' + (it.arrived ? ' done' : '') + '"><div class="t">' + esc(fT(it.by)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || 'Meeting') + (it.arrived ? ' <span class="badge ok">Arrived ' + esc(stamp(it.arrived.at).replace(/^\w+ \d+, /, '')) + '</span>' : '') + '</div>' +
         '<div class="ts">' + esc(it.addr || '') + '</div>' + (it.wear ? '<div class="ts">Wear: ' + esc(it.wear) + '</div>' : '') + (it.desc ? '<div class="ts">' + esc(it.desc) + '</div>' : '') + (it.notes ? '<div class="ts"><b>Notes:</b> ' + esc(it.notes) + '</div>' : '') +
         (it.leaveBy != null ? '<div class="ts">Leave by ' + esc(fT(it.leaveBy)) + (it.departAt ? ' · done about ' + esc(fT(it.departAt)) : '') + '</div>' : '') +
@@ -556,7 +592,7 @@
       else if (it.k === 'charge') rows.push('<li class="k-charge"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">⚡ Charge · ' + esc(it.title || 'DC fast charger') + '</div><div class="ts">' + esc(it.addr || '') + (it.mins ? ' · about ' + esc(fDur(it.mins)) : '') + '</div></div></li>');
       else if (it.k === 'break') rows.push('<li class="k-break"><div class="t">' + esc(fT(it.at)) + '</div><div class="dot"></div><div><div class="tt">' + esc(it.title || (it.type === 'lunch' ? 'Lunch' : 'Break')) + ' <span class="badge off">' + (it.type === 'lunch' ? 'Lunch' : 'Break') + '</span></div><div class="ts">' + esc([it.addr, it.dur ? fDur(it.dur) : '', it.notes].filter(Boolean).join(' · ')) + '</div></div></li>');
     });
-    rows.push('<li class="k-end"><div class="t">' + esc(fT(d.arriveEnd)) + '</div><div class="dot"></div><div><div class="tt">Arrive ' + esc(M.end.label) + '</div><div class="ts">' + esc(M.end.addr) + '</div></div></li>');
+    rows.push('<li class="k-end"><div class="t">' + esc(fT(d.arriveEnd)) + '</div><div class="dot"></div><div><div class="tt">Arrive ' + esc(M.end.label) + '</div>' + addrLine(M.end) + '</div></li>');
     return '<div class="card" id="tl-card"><div class="card-head"><h2>Schedule</h2><span class="muted" style="font-size:12.5px;text-align:right">' + esc(d.totals || '') + '</span></div><ul class="tl">' + rows.join('') + '</ul></div>';
   }
   function chargersHtml(d, M) {
@@ -616,9 +652,10 @@
     return mapLib;
   }
   function routeCoords(d, M) {
-    var pts = [[M.start.lat, M.start.lon]];
+    var pts = [];
+    if (!(M.start.custom && M.start.pinApprox)) pts.push([M.start.lat, M.start.lon]);
     M.items.forEach(function (it) { if ((it.k === 'meeting' || it.k === 'charge' || it.k === 'break') && it.lat != null && it.lon != null) pts.push([it.lat, it.lon]); });
-    pts.push([M.end.lat, M.end.lon]);
+    if (!(M.end.custom && M.end.pinApprox)) pts.push([M.end.lat, M.end.lon]);
     return pts;
   }
   function getRoute(d, pts) {
@@ -668,14 +705,14 @@
         if (map !== myMap || !document.body.contains(host)) return;
         L.polyline(r.line, { color: '#ffffff', weight: 8, opacity: .95, lineJoin: 'round', lineCap: 'round' }).addTo(mapLayers);
         L.polyline(r.line, { color: '#007AFF', weight: 4.5, opacity: 1, lineJoin: 'round', lineCap: 'round', dashArray: r.real ? null : '6 8' }).addTo(mapLayers);
-        pin(M.start.lat, M.start.lon, 'S', 'start').addTo(mapLayers);
+        if (!(M.start.custom && M.start.pinApprox)) pin(M.start.lat, M.start.lon, 'S', 'start').addTo(mapLayers);
         M.items.forEach(function (it) {
           if (it.lat == null || it.lon == null) return;
           if (it.k === 'meeting') pin(it.lat, it.lon, String(it.n), it.arrived ? 'done' : 'meet').addTo(mapLayers);
           else if (it.k === 'charge') pin(it.lat, it.lon, '⚡', 'charge').addTo(mapLayers);
           else if (it.k === 'break') pin(it.lat, it.lon, it.type === 'lunch' ? 'L' : 'B', 'break').addTo(mapLayers);
         });
-        if (Math.abs(M.end.lat - M.start.lat) > 1e-4 || Math.abs(M.end.lon - M.start.lon) > 1e-4) pin(M.end.lat, M.end.lon, 'E', 'end').addTo(mapLayers);
+        if (!(M.end.custom && M.end.pinApprox) && (Math.abs(M.end.lat - M.start.lat) > 1e-4 || Math.abs(M.end.lon - M.start.lon) > 1e-4)) pin(M.end.lat, M.end.lon, 'E', 'end').addTo(mapLayers);
         if (!r.real) { var n2 = $('#map-note'); if (n2) n2.textContent = 'Route line is approximate (offline).'; }
         if (S.pos) showMe();
         setTimeout(function () { try { map.invalidateSize(); map.fitBounds(bounds, { padding: [28, 28], maxZoom: 13 }); } catch (e) {} }, 60);
@@ -1174,7 +1211,7 @@
   function appleRoute(M) {
     var ll = function (o) { return o.lat + ',' + o.lon; };
     var stops = M.items.filter(function (it) { return (it.k === 'meeting' || it.k === 'charge' || it.k === 'break') && it.lat != null && it.lon != null; });
-    var u = 'https://maps.apple.com/directions?source=' + ll(M.start) + '&destination=' + ll(M.end);
+    var u = 'https://maps.apple.com/directions?source=' + routePt(M.start) + '&destination=' + routePt(M.end);
     stops.forEach(function (s) { u += '&waypoint=' + ll(s); });
     return u + '&mode=driving';
   }
