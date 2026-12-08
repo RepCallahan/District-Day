@@ -1,4 +1,4 @@
-# District Day Planner (Trello Power-Up, v5)
+# District Day Planner (Trello Power-Up, v7b)
 
 Status in the lower left: **Saved to Google** when the Apps Script is connected; **Not connected — saved in this browser only** (with a Settings link) until you paste the Web App URL. The revision number stays internal and is not shown.
 
@@ -27,12 +27,24 @@ A short setup guide is in `District-Day-Setup-v1.md` / `.pdf` (same folder as th
 - **Staff itinerary PDF** uses the same logo and format; its information is unchanged.
 - New files: `js/pdf-v6-ClerkFormat.js` (the generator) and `js/clerk-fonts-logo-v6.js` (fonts and seal). `js/pdf.js` stays in the repo but is no longer loaded. Each PDF is about 0.2 MB.
 
+## New in v7: drag-and-drop day plan
+
+- **Day plan** is one list: **Start** pinned first, **End** pinned last. Add any number of **Meetings**, **Charging stops** (30 min default, custom length, optional location; blank = stays at the previous place, no extra drive), **Lunch** and **Breaks** (custom lengths, optional start time).
+- **Drag the ⠿ handle** to change the order (mouse, iPad and phone touch). Drive times and the schedule recalculate. Out-of-order meetings are allowed and show the red late warning.
+- **Collapsible cards:** Save folds a card into one line; the chevron opens or folds it; tap a folded line to edit. Collapse all / Expand all. Folding is screen-only (not saved).
+- **Start/End:** Home, Park and ride, saved places, or **Custom address…**. A custom address can be named and saved; saved places show in both dropdowns and in Settings (remove there).
+- **Tesla settings removed** (battery, range, charger data, Vehicle card). Old stored values are left in place, unused. Old Tesla days keep their automatic charging until "Use my own charging stops" is clicked.
+- Staff PDF: no Vehicle line; charging stops shown. Clerk PDF: charging stops never appear. Calendar file: charging stops included.
+- Storage is additive only: optional `day.order`, `day.charges`, `day.startCustom`, `day.endCustom`, `settings.places`. Days without `day.order` are placed exactly as in v6.
+
+- **v7b PlaceNames:** Finalize also sends the Start/End place name, coordinates and a custom flag in the summary (additive fields: `startLabel`, `endLabel`, `startAddr`, `endAddr`, `startLat`, `startLon`, `endLat`, `endLon`, `startCustom`, `endCustom`) so the phone can show a saved place by name with correct map pins.
+
 ## What this Power-Up does
 
 - Plan Day is a list of saved days. Open / Edit a day, then Save to return to the list.
 - Meetings (title, description, what to wear, address, arrive-by, duration, staff-only notes) and lunch or other breaks (type, start time or after a meeting, duration, optional location or note).
-- Start and end: Home (N9048 Fox Farm Road, Tripoli, WI 54564, pin 45.4434, −90.0220) or the American Center park and ride.
-- Vehicle default is **Gas car**. Tesla (2026 Model Y) is the other option and adds only real DC fast charging stops.
+- Start and end: Home (N9048 Fox Farm Road, Tripoli, WI 54564, pin 45.4434, −90.0220), the American Center park and ride, a saved place, or a custom address (v7).
+- Charging stops are added by hand in the Day plan (v7). Older days saved with Tesla keep their automatic DC fast charging stops until switched to manual.
 - Finalize is available any time. It builds a clerk PDF (time, title, description, location only — no breaks), a staff itinerary PDF (everything, including breaks, drives, chargers, attire, and notes), and a calendar file (America/Chicago). When Google storage is connected, the finalized day is also written to the script’s Sheet and the files are saved in Drive under `District Day/YYYY/date/`.
 
 ## What is not in these files

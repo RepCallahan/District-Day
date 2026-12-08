@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="./css/office-hub-timeoff.css?v=5">
 <link rel="stylesheet" href="./css/leaflet.css?v=5">
 <link rel="stylesheet" href="./css/maplibre-gl.css?v=5">
-<link rel="stylesheet" href="./css/planner.css?v=6">
+<link rel="stylesheet" href="./css/planner.css?v=7">
 <style>
   /* Loading screen: inline so it paints before any script or stylesheet loads. */
   #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -73,31 +73,17 @@
               <div class="field"><label>Prepared by <span class="opt">shown on the clerk PDF</span></label><input type="text" id="f-prep" placeholder="Staff name"></div>
             </div>
           </div>
-          <div class="card">
-            <h2>Start from</h2><div id="start-pick"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>Meetings</h2><button type="button" class="primary" id="btn-add">+ Add meeting</button></div>
-            <div class="list" id="meetings"></div>
-          </div>
-          <div class="card">
-            <h2>End at</h2><div id="end-pick"></div>
-          </div>
-          <div class="card">
-            <h2>Vehicle</h2>
-            <div class="chips"><button type="button" class="chip" data-veh="tesla">Tesla (2026 Model Y)</button><button type="button" class="chip" data-veh="gas">Gas car</button></div>
-            <p class="muted small-note" id="veh-note"></p>
-            <div class="grid2" id="tesla-opts" style="margin-top:10px"><div class="field"><label>Battery % when leaving</label><input type="number" id="f-soc" min="10" max="100"></div></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h2>Lunch and breaks</h2>
-              <div class="row-actions" style="margin:0">
-                <button type="button" class="ghost" id="btn-add-lunch">+ Lunch</button>
-                <button type="button" class="ghost" id="btn-add-break">+ Break</button>
-              </div>
+          <div class="card" id="dayplan-card">
+            <div class="card-head"><h2>Day plan</h2><div class="row-actions" style="margin:0;align-items:center"><span class="e-sub">Drag ⠿ to change the order</span><button type="button" class="ghost sm-btn" id="btn-col-all">Collapse all</button><button type="button" class="ghost sm-btn" id="btn-exp-all">Expand all</button></div></div>
+            <p class="muted small-note" style="margin-top:0">Start stays first and End stays last. Drive times and the schedule update when the order changes. Lunch, breaks and charging stops are on the staff sheet and calendar file; charging stops are not on the clerk PDF.</p>
+            <div id="tesla-legacy" class="assume" hidden></div>
+            <div class="route" id="dayplan"></div>
+            <div class="add-row"><span class="lbl">Add to the end:</span>
+              <button type="button" class="primary" id="btn-add">+ Meeting</button>
+              <button type="button" class="ghost" id="btn-add-charge">+ Charging stop</button>
+              <button type="button" class="ghost" id="btn-add-lunch">+ Lunch</button>
+              <button type="button" class="ghost" id="btn-add-break">+ Break</button>
             </div>
-            <p class="muted small-note" style="margin-top:0">A lunch or break holds time between meetings so leave times and the next arrival shift. Optional location is routed if it can be found. Breaks appear on the staff sheet and calendar file, not on the clerk PDF.</p>
-            <div class="list" id="breaks"></div>
           </div>
         </div>
         <div class="side">
@@ -123,9 +109,8 @@
 
     <section class="app-section" data-section-panel="settings" hidden>
       <div class="page-head"><div><h1>Settings</h1><p class="page-sub">Assumptions behind the estimates. Changes apply to the day you are planning right away.</p></div></div>
-      <div class="card"><h2>Tesla and routing assumptions</h2><div class="grid2" id="set-fields"></div>
-        <label class="check" style="margin-top:14px"><input type="checkbox" id="set-ccs"><span>Allow CCS-only chargers (the Model Y needs the CCS1 adapter). Off = only Tesla/NACS-connector chargers.</span></label></div>
-      <div class="card"><h2>Charger data</h2><p class="muted" id="set-data"></p><p class="muted small-note">Only DC fast chargers are used. Level 1 and Level 2 are excluded. QuikTrip does not operate in Wisconsin; the Kwik Trip DC fast chargers (including Plover) are in the data. PlugShare has no free public API, so it is not queried live.</p></div>
+      <div class="card"><h2>Routing assumptions</h2><div class="grid2" id="set-fields"></div></div>
+      <div class="card"><h2>Saved start and end locations</h2><div class="saved-list" id="set-places"></div></div>
       <div class="card"><h2>Google storage</h2>
         <div id="script-locked" hidden>
           <p><span class="badge ok">Connected to Google</span></p>
@@ -156,6 +141,6 @@
 <script src="./js/ics.js?v=5"></script>
 <script src="./js/clerk-fonts-logo-v6.js?v=6"></script>
 <script src="./js/pdf-v6-ClerkFormat.js?v=6"></script>
-<script src="./js/app.js?v=6"></script>
+<script src="./js/app.js?v=7b"></script>
 </body>
 </html>

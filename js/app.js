@@ -19,6 +19,11 @@
     del: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>'
   };
 
+  ICON.grip = '<svg width="16" height="22" viewBox="0 0 16 22" fill="currentColor" aria-hidden="true"><circle cx="5" cy="5" r="1.6"/><circle cx="11" cy="5" r="1.6"/><circle cx="5" cy="11" r="1.6"/><circle cx="11" cy="11" r="1.6"/><circle cx="5" cy="17" r="1.6"/><circle cx="11" cy="17" r="1.6"/></svg>';
+  ICON.lock = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  ICON.chevDown = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  ICON.chevUp = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>';
+
   /* ---------- dates ---------- */
   function ctToday() { var p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); return p; }
   function addDays(ds, n) { var p = ds.split('-').map(Number), d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + n)); return d.toISOString().slice(0, 10); }
@@ -40,7 +45,7 @@
   function newDay(date) {
     var id = date || addDays(ctToday(), 7);
     while (S.days[id] && S.days[id].meetings.length) id = addDays(id, 1);
-    var d = { id: id, date: id, title: '', start: 'home', end: 'home', vehicle: 'gas', startPct: null, meetings: [], breaks: [], finalized: null, updatedAt: Date.now() };
+    var d = { id: id, date: id, title: '', start: 'home', end: 'home', vehicle: 'gas', startPct: null, meetings: [], breaks: [], charges: [], order: [], finalized: null, updatedAt: Date.now() };
     S.days[id] = d; S.current = id; return d;
   }
   function sampleDay(kind) {
@@ -113,6 +118,7 @@
     if (id) S.current = id;
     if (!cur()) return;
     if (!cur().breaks) cur().breaks = [];
+    collapsed = {};
     var list = $('#plan-list'), ed = $('#plan-editor');
     if (list) list.hidden = true; if (ed) ed.hidden = false;
     $$('[data-section-panel]').forEach(function (p) { p.hidden = p.getAttribute('data-section-panel') !== 'plan'; });
@@ -121,7 +127,7 @@
     var m = $('#main'); if (m) m.scrollTop = 0;
   }
   function saveAndReturn() {
-    flushMeetings(); flushBreaks();
+    flushMeetings(); flushBreaks(); flushCharges();
     if (cur()) touch();
     toast('Day saved.');
     showPlanList();
@@ -217,7 +223,11 @@
   function ensureBreaks(d) { if (d && !d.breaks) d.breaks = []; return d && d.breaks ? d.breaks : []; }
   function breakLabel(b) { return (b && b.type === 'lunch') ? 'Lunch' : 'Break'; }
   function nodesFor(d) {
-    var st = LOCS[d.start], en = LOCS[d.end], nodes = [{ kind: 'start', label: st.label, addr: st.addr, lat: st.lat, lon: st.lon }], skipped = [];
+    if (Array.isArray(d.order) || (d.charges && d.charges.length)) return orderedNodes(d);
+    return legacyNodesFor(d);
+  }
+  function legacyNodesFor(d) {
+    var warns = [], st = routeLoc(d, 'start', warns), en = routeLoc(d, 'end', warns), nodes = [{ kind: 'start', label: st.label, addr: st.addr, lat: st.lat, lon: st.lon }], skipped = [];
     var meetNodes = [];
     d.meetings.forEach(function (m, i) {
       var t = E.parseHM(m.time);
@@ -263,7 +273,351 @@
       nodes.push(n); prev = n;
     });
     nodes.push({ kind: 'end', label: en.label, addr: en.addr, lat: en.lat, lon: en.lon });
-    return { nodes: nodes, skipped: skipped };
+    return { nodes: nodes, skipped: skipped, warns: warns };
+  }
+  /* ---------- v7 DragStops: day plan list (Start pinned first, End pinned last) ---------- */
+  /* Additive, optional day fields: order (ids), charges (manual charging stops), startCustom/endCustom.
+     Additive optional setting: places (saved start/end locations). Days without day.order use the
+     exact v6 placement, so old saved days load and print the same. Collapsed state is UI-only. */
+  function ensureCharges(d) { if (d && !d.charges) d.charges = []; return d && d.charges ? d.charges : []; }
+  function placesList() { var s = (S && S.settings) || {}; return Array.isArray(s.places) ? s.places : []; }
+  function findPlace(id) { var l = placesList(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function locOf(d, which) {
+    var key = d && d[which];
+    if (LOCS[key]) return LOCS[key];
+    var p = findPlace(key), c = d && d[which + 'Custom'];
+    if (p && p.lat != null) return { label: p.label, addr: p.addr, lat: p.lat, lon: p.lon, place: p.id };
+    if (c && c.lat != null) return { label: c.label || 'Custom address', addr: c.addr || '', lat: c.lat, lon: c.lon, custom: true };
+    if (!key && !c) return LOCS.home;
+    return { label: (c && c.label) || (p && p.label) || 'Custom address', addr: (c && c.addr) || (p && p.addr) || '', lat: null, lon: null, unresolved: true };
+  }
+  function routeLoc(d, which, warns) {
+    var l = locOf(d, which);
+    if (l.lat != null) return l;
+    warns.push((which === 'start' ? 'Start' : 'End') + ' address could not be found yet' + (l.addr ? ' (' + l.addr + ')' : '') + '. Times use Home until it is fixed.');
+    return { label: l.label, addr: l.addr, lat: LOCS.home.lat, lon: LOCS.home.lon, unresolved: true };
+  }
+  function autoTesla(d) { return d.vehicle === 'tesla' && d.charges === undefined; }
+  function itemLabel(it) { return it.kind === 'meeting' ? (it.x.title || 'Meeting') : it.kind === 'charge' ? 'Charging stop' : breakLabel(it.x); }
+  function legacyOrder(d) {
+    var mid = d.meetings.map(function (m) { return { kind: 'meeting', id: m.id, time: E.parseHM(m.time) }; }), tail = [];
+    ensureBreaks(d).forEach(function (b) {
+      var br = { kind: 'break', id: b.id }, i, at;
+      if (b.startMode === 'after' && b.afterId) {
+        var idx = -1;
+        for (i = 0; i < mid.length; i++) if (mid[i].kind === 'meeting' && mid[i].id === b.afterId) idx = i;
+        if (idx < 0) { tail.push(br); return; }
+        at = idx + 1; while (at < mid.length && mid[at].kind === 'break') at++;
+        mid.splice(at, 0, br);
+      } else if (E.parseHM(b.time) != null) {
+        var tm = E.parseHM(b.time); at = mid.length;
+        for (i = 0; i < mid.length; i++) {
+          if (mid[i].kind === 'meeting' && mid[i].time != null && mid[i].time > tm) { at = i; break; }
+          if (mid[i].kind === 'meeting' && mid[i].time != null) at = i + 1;
+        }
+        mid.splice(at, 0, br);
+      } else tail.push(br);
+    });
+    return mid.concat(tail).map(function (x) { return x.id; });
+  }
+  function dayItems(d) {
+    var all = [], byId = {}, out = [], seen = {};
+    d.meetings.forEach(function (m) { all.push({ kind: 'meeting', id: m.id, x: m }); });
+    ensureBreaks(d).forEach(function (b) { all.push({ kind: 'break', id: b.id, x: b }); });
+    (d.charges || []).forEach(function (c) { all.push({ kind: 'charge', id: c.id, x: c }); });
+    all.forEach(function (it) { byId[it.id] = it; });
+    (Array.isArray(d.order) ? d.order : legacyOrder(d)).forEach(function (id) { if (byId[id] && !seen[id]) { out.push(byId[id]); seen[id] = 1; } });
+    all.forEach(function (it) { if (!seen[it.id]) { out.push(it); seen[it.id] = 1; } });
+    return out;
+  }
+  function ensureOrder(d) { if (!Array.isArray(d.order)) d.order = dayItems(d).map(function (it) { return it.id; }); else d.order = dayItems(d).map(function (it) { return it.id; }); return d.order; }
+  function orderedNodes(d) {
+    var warns = [], st = routeLoc(d, 'start', warns), en = routeLoc(d, 'end', warns);
+    var nodes = [{ kind: 'start', label: st.label, addr: st.addr, lat: st.lat, lon: st.lon }], skipped = [], prev = nodes[0], mNo = 0;
+    dayItems(d).forEach(function (it) {
+      var n, x = it.x;
+      if (it.kind === 'meeting') {
+        mNo++;
+        var t = E.parseHM(x.time);
+        if (x.lat == null || t == null) { skipped.push(x.title || 'Meeting ' + mNo); return; }
+        n = { kind: 'meeting', label: x.title || 'Meeting ' + mNo, addr: x.addr, lat: x.lat, lon: x.lon, ref: { id: x.id, title: x.title, time: t, dur: x.dur === '' ? null : x.dur, m: x } };
+      } else if (it.kind === 'break') {
+        n = { kind: 'break', label: breakLabel(x), addr: x.addr || '', lat: x.lat, lon: x.lon,
+          ref: { id: x.id, type: x.type, time: x.startMode === 'time' ? E.parseHM(x.time) : null, dur: x.dur === '' ? null : x.dur, startMode: x.startMode, afterId: x.afterId, notes: x.notes, addr: x.addr, b: x } };
+      } else {
+        n = { kind: 'break', label: 'Charging stop', addr: x.addr || '', lat: x.lat, lon: x.lon,
+          ref: { id: x.id, type: 'charge', charge: true, time: null, dur: (x.dur === '' || x.dur == null) ? 30 : x.dur, notes: x.notes, addr: x.addr, b: x } };
+      }
+      if (n.lat == null || n.lon == null) { n.lat = prev.lat; n.lon = prev.lon; if (!n.addr) n.addr = prev.addr; }
+      nodes.push(n); prev = n;
+    });
+    nodes.push({ kind: 'end', label: en.label, addr: en.addr, lat: en.lat, lon: en.lon });
+    return { nodes: nodes, skipped: skipped, warns: warns };
+  }
+  function isChargeT(t) { return !!(t && t.type === 'break' && t.br && t.br.type === 'charge'); }
+
+  var collapsed = {};
+  function isCol(it) {
+    if (collapsed[it.id] === undefined) collapsed[it.id] = it.kind === 'meeting' ? !!(it.x.title && it.x.addr && it.x.time) : true;
+    return collapsed[it.id];
+  }
+  function placeOptions(sel) {
+    var o = ['home', 'pr'].map(function (k) { return '<option value="' + k + '"' + (sel === k ? ' selected' : '') + '>' + h(LOCS[k].label) + '</option>'; }).join('');
+    o += placesList().map(function (p) { return '<option value="' + h(p.id) + '"' + (sel === p.id ? ' selected' : '') + '>' + h(p.label) + '</option>'; }).join('');
+    var isCustom = !(LOCS[sel] || findPlace(sel));
+    return o + '<option value="custom"' + (isCustom ? ' selected' : '') + '>Custom address\u2026</option>';
+  }
+  function endCard(d, which) {
+    var isStart = which === 'start', key = d[which], custom = !(LOCS[key] || findPlace(key)), c = d[which + 'Custom'] || {}, l = locOf(d, which);
+    var geo = custom && c.addr ? (c.lat != null ? '<span class="badge ok geo-status" title="' + h(c.geoNote || '') + '">Located</span>' : (c.geoNote ? '<span class="badge bad geo-status">Couldn\u2019t find, check address</span>' : '')) : '';
+    return '<div class="stop pinned-stop" data-pin="' + which + '">' +
+      '<div class="grip locked" aria-hidden="true">' + ICON.lock + '</div>' +
+      '<div class="entry pinned" data-endcard="' + which + '">' +
+        '<div class="entry-top"><div class="e-titlerow"><span class="badge">' + (isStart ? 'Start' : 'End') + '</span><span class="e-sub">' + (isStart ? 'Pinned first' : 'Pinned last') + '</span>' + geo + '</div>' +
+          '<span class="calc" data-pintime="' + which + '"></span></div>' +
+        '<div class="pin-row">' +
+          '<div class="field"><label>' + (isStart ? 'Start from' : 'End at') + '</label><select data-end="' + which + '">' + placeOptions(key) + '</select></div>' +
+          (custom
+            ? '<div class="field"><label>Address</label><input type="text" data-endaddr="' + which + '" value="' + h(c.addr || '') + '" placeholder="Street, city, WI"></div>'
+            : '<div class="field"><label>Address</label><input type="text" value="' + h(l.addr) + '" readonly tabindex="-1" style="background:var(--bg);color:var(--muted)"></div>') +
+        '</div>' +
+        (custom ? '<div class="loc-save"><div class="field"><label>Save this location as <span class="opt">optional, to use again later</span></label><input type="text" data-savelabel="' + which + '" value="" placeholder="e.g. District office"></div><button type="button" class="ghost" data-saveloc="' + which + '">Save location</button></div>' : '') +
+      '</div></div>';
+  }
+  function legRow(prev, next) {
+    return '<div class="leg" data-prev="' + h(prev) + '" data-next="' + h(next) + '"><div></div><div class="leg-line"><span data-legto="' + h(next) + '"></span></div></div>';
+  }
+  function geoBadgeFor(x) {
+    return !x.addr ? '' : (x.lat != null ? '<span class="badge ok geo-status" title="' + h(x.geoNote || '') + '">Located</span>' : (x.geoNote ? '<span class="badge bad geo-status" title="' + h(x.geoNote) + '">Couldn\u2019t find, check address</span>' : ''));
+  }
+  function itemCard(d, it, meetNo) {
+    var x = it.x, grip = '<div class="grip" title="Drag to reorder" aria-label="Drag to reorder">' + ICON.grip + '</div>';
+    var delAttr = it.kind === 'meeting' ? 'data-act="del"' : it.kind === 'charge' ? 'data-chg="del"' : 'data-brk="del"';
+    var del = '<button type="button" class="icon-btn del" ' + delAttr + ' title="Remove">' + ICON.del + '</button>';
+    var badge = it.kind === 'meeting' ? '<span class="badge">Meeting ' + meetNo + '</span>' : it.kind === 'charge' ? '<span class="badge ok">Charging stop</span>' : '<span class="badge">' + h(breakLabel(x)) + '</span>';
+    var chev = function (open) { return '<button type="button" class="icon-btn chev" data-toggle="' + it.id + '" title="' + (open ? 'Collapse' : 'Expand') + '" aria-expanded="' + (open ? 'true' : 'false') + '" aria-label="' + (open ? 'Collapse' : 'Expand') + '">' + (open ? ICON.chevUp : ICON.chevDown) + '</button>'; };
+    var idAttr = it.kind === 'meeting' ? ' data-mid="' + it.id + '"' : it.kind === 'charge' ? ' data-cid="' + it.id + '"' : ' data-bid="' + it.id + '"';
+    var kindCls = it.kind === 'meeting' ? 'meeting' : it.kind === 'charge' ? 'chg charging' : 'brk lunchbrk';
+    if (isCol(it)) {
+      var place = it.kind === 'meeting' ? (x.addr || 'No address yet') : (x.addr || 'At the previous stop');
+      var title = it.kind === 'meeting' ? (x.title || 'Untitled meeting') : (x.notes || '');
+      return '<div class="stop item is-collapsed" data-id="' + it.id + '" data-kind="' + it.kind + '">' + grip +
+        '<div class="entry compact ' + (it.kind === 'meeting' ? 'c-meet' : it.kind === 'charge' ? 'charging' : 'lunchbrk') + '" data-open="' + it.id + '" tabindex="0" role="button" aria-label="Open to edit">' +
+        '<div class="compact-row"><div class="e-titlerow c-line1">' + badge + '<span class="c-title">' + h(title) + '</span><span class="c-late" data-late="' + it.id + '"></span></div>' +
+        '<div class="c-place">' + h(place) + '</div>' +
+        '<div class="c-side"><span class="calc" data-calc="' + it.id + '"></span><div class="icon-row">' + chev(false) + del + '</div></div></div></div></div>';
+    }
+    var top = '<div class="entry-top"><div class="e-titlerow">' + badge + geoBadgeFor(x) + '</div><div class="e-tools"><span class="calc" data-calc="' + it.id + '"></span><div class="icon-row">' + chev(true) + del + '</div></div></div>';
+    var body;
+    if (it.kind === 'meeting') {
+      body = '<div class="grid2"><div class="field"><label>Meeting title</label><input type="text" data-f="title" value="' + h(x.title) + '" placeholder="e.g. Chamber lunch"></div>' +
+        '<div class="field"><label>Meeting address</label><input type="text" data-f="addr" value="' + h(x.addr) + '" placeholder="Street, city, WI"></div></div>' +
+        '<div class="field"><label>Description</label><textarea class="sm" data-f="desc" placeholder="What is the meeting about?">' + h(x.desc) + '</textarea></div>' +
+        '<div class="field"><label>Notes <span class="opt">staff only — on the staff sheet, not the clerk PDF</span></label><textarea class="sm" data-f="notes" placeholder="What staff should remember for this stop">' + h(x.notes) + '</textarea></div>' +
+        '<div class="grid3"><div class="field"><label>What to wear</label><input type="text" data-f="wear" value="' + h(x.wear) + '" placeholder="e.g. Business casual"></div>' +
+        '<div class="field"><label>Arrive by</label><input type="time" data-f="time" value="' + h(x.time) + '"></div>' +
+        '<div class="field"><label>Length (min) <span class="opt">optional</span></label><input type="number" min="5" step="5" data-f="dur" value="' + h(x.dur) + '" placeholder="' + settings().defaultDur + ' assumed"></div></div>';
+    } else if (it.kind === 'charge') {
+      body = '<div class="grid2"><div class="field"><label>Length (min)</label><input type="number" min="5" step="5" data-cf="dur" value="' + h(x.dur) + '" placeholder="30"></div>' +
+        '<div class="field"><label>Location <span class="opt">optional — blank stays at the previous stop</span></label><input type="text" data-cf="addr" value="' + h(x.addr) + '" placeholder="Charger name or address"></div></div>' +
+        '<div class="field"><label>Note <span class="opt">optional — staff sheet and calendar only</span></label><input type="text" data-cf="notes" value="' + h(x.notes) + '" placeholder="e.g. Supercharger behind the Kwik Trip"></div>';
+    } else {
+      var tval = x.startMode === 'time' ? (x.time || '') : '';
+      body = '<div class="grid3"><div class="field"><label>Type</label><select data-bf="type"><option value="lunch"' + (x.type === 'lunch' ? ' selected' : '') + '>Lunch</option><option value="break"' + (x.type !== 'lunch' ? ' selected' : '') + '>Break</option></select></div>' +
+        '<div class="field"><label>Length (min)</label><input type="number" min="5" step="5" data-bf="dur" value="' + h(x.dur) + '" placeholder="' + (x.type === 'lunch' ? '60' : '30') + '"></div>' +
+        '<div class="field"><label>Start time <span class="opt">optional</span></label><input type="time" data-bf="time" value="' + h(tval) + '"></div></div>' +
+        '<div class="field"><label>Location <span class="opt">optional — blank stays at the previous stop</span></label><input type="text" data-bf="addr" value="' + h(x.addr) + '" placeholder="Leave blank to stay at the previous stop"></div>' +
+        '<div class="field"><label>Note <span class="opt">optional — staff sheet and calendar only</span></label><input type="text" data-bf="notes" value="' + h(x.notes) + '" placeholder="e.g. Reservation under Callahan"></div>';
+    }
+    var foot = '<div class="card-foot"><span class="e-sub">Save folds this into one line. Tap the line later to edit.</span><button type="button" class="primary sm-btn" data-fold="' + it.id + '">Save</button></div>';
+    return '<div class="stop item" data-id="' + it.id + '" data-kind="' + it.kind + '">' + grip + '<div class="entry ' + kindCls + '"' + idAttr + '>' + top + body + foot + '</div></div>';
+  }
+  function renderDayPlan() {
+    flushMeetings(); flushBreaks(); flushCharges();
+    var d = cur(), box = $('#dayplan'); if (!box || !d) return;
+    var items = dayItems(d), html = endCard(d, 'start'), mNo = 0, prev = 'start';
+    items.forEach(function (it) { html += legRow(prev, it.id); if (it.kind === 'meeting') mNo++; html += itemCard(d, it, mNo); prev = it.id; });
+    html += legRow(prev, 'end') + endCard(d, 'end');
+    if (!items.length) html = endCard(d, 'start') + '<div class="empty" style="margin:10px 0 10px 38px"><strong>No stops yet</strong>Add a meeting, charging stop, lunch or break below.</div>' + endCard(d, 'end');
+    box.innerHTML = html;
+    var note = $('#tesla-legacy');
+    if (note) {
+      note.hidden = !autoTesla(d);
+      note.innerHTML = autoTesla(d) ? '<p class="muted small-note" style="margin:0">This day was planned with automatic Tesla charging (older setting). Those stops still show in the schedule and on the staff sheet. <button type="button" class="ghost sm-btn" id="btn-manual-charge">Use my own charging stops</button></p>' : '';
+    }
+    updateDayPlanTimes();
+  }
+  function updateDayPlanTimes() {
+    var d = cur(), p = plan, box = $('#dayplan'); if (!d || !box) return;
+    var byId = {}, into = {}, routed = {};
+    if (p && p.timeline && !p.pending) {
+      (p.nodes || []).forEach(function (n) { if (n.ref && n.ref.id) routed[n.ref.id] = 1; });
+      p.timeline.forEach(function (t) {
+        var key = null;
+        if (t.type === 'meeting') byId[t.meeting.id] = t;
+        else if (t.type === 'break') byId[t.br.id] = t;
+        if (t.type === 'drive') key = t.to.kind === 'end' ? 'end' : (t.to.ref && t.to.ref.id);
+        else if (t.type === 'charge') { var tn = p.nodes[t.leg + 1]; key = tn && (tn.kind === 'end' ? 'end' : tn.ref && tn.ref.id); }
+        if (!key) return;
+        var a = into[key] || (into[key] = { mi: 0, min: 0, ch: 0 });
+        if (t.type === 'drive') { a.mi += t.miles; a.min += t.end - t.at; } else a.ch += t.end - t.at;
+      });
+    }
+    var have = !!(p && p.timeline && !p.pending), hasMeet = have && p.timeline.some(function (x) { return x.type === 'meeting'; });
+    $$('[data-legto]', box).forEach(function (el) {
+      var id = el.getAttribute('data-legto'), a = into[id], txt;
+      if (!have) txt = 'Calculating\u2026';
+      else if (id !== 'end' && !routed[id]) txt = 'Not in the route yet: needs an address that can be found and an arrive-by time';
+      else if (!a || (a.mi < 0.05 && !a.ch)) txt = 'No drive \u00b7 same place';
+      else txt = '<b>' + h(E.fmtDur(a.min)) + '</b> drive \u00b7 ' + Math.round(a.mi) + ' mi' + (a.ch ? ' + ' + h(E.fmtDur(a.ch)) + ' automatic charging' : '') + (p.estimate ? ' (estimate)' : '');
+      el.innerHTML = txt;
+    });
+    $$('[data-calc]', box).forEach(function (el) {
+      var id = el.getAttribute('data-calc'), t = byId[id], late = $('[data-late="' + id + '"]', box);
+      if (!t) { el.textContent = ''; if (late) late.innerHTML = ''; return; }
+      if (t.type === 'meeting') el.innerHTML = 'Arrive <b>' + h(E.fmtT(t.at)) + '</b> \u00b7 Leave <b>' + h(E.fmtT(t.departAt)) + '</b>';
+      else el.innerHTML = '<b>' + h(E.fmtT(t.at)) + ' \u2013 ' + h(E.fmtT(t.end)) + '</b>';
+      if (late) late.innerHTML = t.type === 'meeting' && t.late ? '<span class="badge bad">Late</span>' : '';
+      var card = el.closest('.entry'); if (card) card.classList.toggle('is-late', !!(t.type === 'meeting' && t.late));
+    });
+    var ps = $('[data-pintime="start"]', box), pe = $('[data-pintime="end"]', box);
+    if (ps) ps.innerHTML = hasMeet ? 'Leave <b>' + h(E.fmtT(p.leaveAt)) + '</b>' : '';
+    if (pe) pe.innerHTML = hasMeet && p.arriveEnd != null ? 'Arrive <b>' + h(E.fmtT(p.arriveEnd)) + '</b>' : '';
+  }
+  function flushCharges() {
+    var d = cur(); if (!d || !d.charges) return;
+    $$('.chg[data-cid]').forEach(function (el) {
+      var c = d.charges.find(function (x) { return x.id === el.getAttribute('data-cid'); }); if (!c) return;
+      $$('[data-cf]', el).forEach(function (t) { writeChargeField(c, t); });
+    });
+  }
+  function writeChargeField(c, t) {
+    var f = t.getAttribute('data-cf'); if (!c || !f) return;
+    var val = t.value; if (f === 'dur') val = val === '' ? '' : +val;
+    c[f] = val;
+  }
+  function findC(el) { var e = el.closest('.chg[data-cid]'), d = cur(); return e && d && d.charges ? d.charges.find(function (c) { return c.id === e.getAttribute('data-cid'); }) : null; }
+  function addItem(kind) {
+    var d = cur(); if (!d) return;
+    ensureOrder(d);
+    var it;
+    if (kind === 'meeting') { it = { id: uid(), title: '', desc: '', notes: '', wear: '', addr: '', lat: null, lon: null, time: '', dur: '' }; d.meetings.push(it); }
+    else if (kind === 'charge') { it = { id: uid(), dur: 30, addr: '', notes: '', lat: null, lon: null }; ensureCharges(d).push(it); }
+    else { it = { id: uid(), type: kind, startMode: 'after', afterId: '', time: '', dur: kind === 'lunch' ? 60 : 30, addr: '', notes: '', lat: null, lon: null }; ensureBreaks(d).push(it); }
+    d.order.push(it.id); collapsed[it.id] = false;
+    touch(); renderDayPlan(); recalc(true);
+    var el = document.querySelector('.stop.item[data-id="' + it.id + '"]');
+    if (el) { el.scrollIntoView({ block: 'center' }); var inp = el.querySelector('input[type=text]'); if (inp && kind === 'meeting') inp.focus({ preventScroll: true }); }
+  }
+  function removeItem(id) {
+    var d = cur(); if (!d) return;
+    ensureOrder(d);
+    d.meetings = d.meetings.filter(function (m) { return m.id !== id; });
+    d.breaks = ensureBreaks(d).filter(function (b) { return b.id !== id; });
+    if (d.charges) d.charges = d.charges.filter(function (c) { return c.id !== id; });
+    d.order = d.order.filter(function (x) { return x !== id; });
+    delete collapsed[id];
+    touch(); renderDayPlan(); recalc(true);
+  }
+  function moveItem(id, beforeId) {   // beforeId: an item id, or 'end'
+    var d = cur(); if (!d) return false;
+    var ids = dayItems(d).map(function (it) { return it.id; }), was = ids.join();
+    ids = ids.filter(function (x) { return x !== id; });
+    var to = beforeId === 'end' ? ids.length : ids.indexOf(beforeId); if (to < 0) to = ids.length;
+    ids.splice(to, 0, id);
+    if (ids.join() === was) return false;
+    d.order = ids; touch(); renderDayPlan(); recalc(true);
+    return true;
+  }
+  function setEnd(which, val) {
+    var d = cur(); if (!d) return;
+    if (val === 'custom') { d[which] = 'custom'; if (!d[which + 'Custom']) d[which + 'Custom'] = { addr: '', lat: null, lon: null }; }
+    else {
+      d[which] = val;
+      var p = findPlace(val);
+      if (p) d[which + 'Custom'] = { label: p.label, addr: p.addr, lat: p.lat, lon: p.lon, placeId: p.id };
+    }
+    touch(); renderDayPlan(); renderSummary(); recalc(true);
+  }
+  var endGeo = {};
+  function locateEnd(which, immediate) {
+    clearTimeout(endGeo[which]);
+    endGeo[which] = setTimeout(function () {
+      var d = cur(); if (!d) return;
+      var c = d[which + 'Custom'] || (d[which + 'Custom'] = { addr: '', lat: null, lon: null }), q = (c.addr || '').trim();
+      if (!q) { c.lat = c.lon = null; c.geoNote = ''; recalc(true); return; }
+      if (c.geoAddr === q && c.lat != null) return;
+      c.geoSeq = (c.geoSeq || 0) + 1; var seq = c.geoSeq;
+      geocode(q).then(function (r) {
+        if (!cur() || cur() !== d || seq !== c.geoSeq) return;
+        if (r) { c.lat = r.lat; c.lon = r.lon; c.geoAddr = q; c.geoNote = (r.partial ? 'Approximate: ' : 'Match: ') + r.name; }
+        else { c.lat = c.lon = null; c.geoAddr = q; c.geoNote = 'Couldn\u2019t find, check address'; }
+        touch(); renderDayPlan(); recalc(true);
+      }, function () { if (seq !== c.geoSeq) return; c.geoNote = 'Couldn\u2019t find, check address'; touch(); renderDayPlan(); recalc(true); });
+    }, immediate ? 0 : 900);
+  }
+  function saveLocation(which) {
+    var d = cur(); if (!d) return;
+    var c = d[which + 'Custom'] || {}, inp = $('[data-savelabel="' + which + '"]'), lab = inp ? inp.value.trim() : '';
+    if (!lab) { toast('Type a name for this location first.'); if (inp) inp.focus(); return; }
+    if (c.lat == null) { toast('Enter an address that can be found first.'); return; }
+    if (!S.settings) S.settings = {};
+    if (!Array.isArray(S.settings.places)) S.settings.places = [];
+    var id = 'p' + uid();
+    S.settings.places.push({ id: id, label: lab, addr: c.addr, lat: c.lat, lon: c.lon });
+    d[which] = id; d[which + 'Custom'] = { label: lab, addr: c.addr, lat: c.lat, lon: c.lon, placeId: id };
+    touch(); renderDayPlan(); renderSettings(); recalc(true);
+    toast('Saved \u201c' + lab + '\u201d');
+  }
+  function renderPlaces() {
+    var box = $('#set-places'); if (!box) return;
+    var rows = ['home', 'pr'].map(function (k) { return { id: k, label: LOCS[k].label, addr: LOCS[k].addr, builtIn: true }; }).concat(placesList());
+    box.innerHTML = rows.map(function (p) {
+      return '<div class="saved-item"><div><div class="nm">' + h(p.label) + (p.builtIn ? ' <span class="badge ver">Built in</span>' : '') + '</div><div class="e-sub">' + h(p.addr) + '</div></div>' +
+        (p.builtIn ? '' : '<button type="button" class="icon-btn del" data-delplace="' + h(p.id) + '" title="Remove from saved list">' + ICON.del + '</button>') + '</div>';
+    }).join('') + '<p class="muted small-note">To add one, choose Custom address\u2026 as the Start or End of a day, type the address, then Save location. Removing a place here does not change days that already use it.</p>';
+  }
+
+  /* drag and drop by handle (pointer events: mouse, iPad and phone touch) */
+  var drag = null;
+  function wireDrag() {
+    document.addEventListener('pointerdown', function (e) {
+      var g = e.target.closest && e.target.closest('#dayplan .grip'); if (!g || g.classList.contains('locked')) return;
+      var stop = g.closest('.stop.item'); if (!stop) return;
+      e.preventDefault();
+      flushMeetings(); flushBreaks(); flushCharges();
+      drag = { id: stop.getAttribute('data-id'), el: stop, startY: e.clientY, moved: false, before: null };
+      stop.classList.add('dragging');
+      try { g.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    document.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      if (!drag.moved && Math.abs(e.clientY - drag.startY) < 4) return;
+      var y = e.clientY; drag.moved = true; noteEdit();
+      var main = $('#main');
+      if (main) { var r = main.getBoundingClientRect(); if (y < r.top + 40) main.scrollTop -= 12; else if (y > r.bottom - 40) main.scrollTop += 12; }
+      var best = null, bd = Infinity;
+      $$('#dayplan .leg').forEach(function (lg) { var rc = lg.getBoundingClientRect(), c = rc.top + rc.height / 2, dist = Math.abs(y - c); if (dist < bd) { bd = dist; best = lg; } });
+      $$('#dayplan .leg').forEach(function (l) { l.classList.remove('drop-here'); });
+      drag.before = null;
+      if (!best) return;
+      best.classList.add('drop-here');
+      drag.before = best.getAttribute('data-next');
+    });
+    function finishDrag(cancel) {
+      if (!drag) return;
+      var d = drag; drag = null;
+      d.el.classList.remove('dragging');
+      $$('#dayplan .leg').forEach(function (l) { l.classList.remove('drop-here'); });
+      if (cancel || !d.moved || !d.before || d.before === d.id) return;
+      if (moveItem(d.id, d.before)) toast('Order changed. Times updated.');
+    }
+    document.addEventListener('pointerup', function () { finishDrag(false); });
+    document.addEventListener('pointercancel', function () { finishDrag(true); });
+    document.addEventListener('keydown', function (e) {
+      var c = e.target.closest && e.target.closest('#dayplan .entry.compact'); if (!c) return;
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); collapsed[c.getAttribute('data-open')] = false; renderDayPlan(); }
+    });
   }
   var calcTimer = null;
   var itinId = null, itinPlan = null, showPastItin = false, itinCalcToken = 0, itinPlanCache = {};
@@ -321,8 +675,9 @@
     return chain.then(function () {
       var opts = {}; Object.keys(E.DEFAULTS).forEach(function (k) { opts[k] = o[k]; });
       if (d.startPct != null && d.startPct !== '') opts.startPct = +d.startPct;
-      var p = E.buildPlan(nodes, legs, null, d.vehicle, CH, opts);
+      var p = E.buildPlan(nodes, legs, null, autoTesla(d) ? 'tesla' : 'gas', CH, opts);
       p.skipped = nf.skipped; p.nodes = nodes;
+      (nf.warns || []).forEach(function (w) { p.warnings.unshift({ level: 'red', text: w }); });
       return p;
     });
   }
@@ -392,7 +747,7 @@
   }
   function recalc(now) { clearTimeout(calcTimer); calcTimer = setTimeout(doCalc, now ? 0 : 350); }
   function doCalc() {
-    flushMeetings(); flushBreaks();
+    flushMeetings(); flushBreaks(); flushCharges();
     var my = ++calcToken, d = cur(); if (!d) return;
     var sum = $('#sum-state'); if (sum) sum.textContent = 'Calculating…';
     buildPlanFor(d).then(function (p) {
@@ -403,7 +758,7 @@
         itinPlan = plan;
         itinPlanCache[d.id] = { updatedAt: d.updatedAt, plan: plan };
       }
-      renderSummary(); renderEditorFinalize();
+      renderSummary(); renderEditorFinalize(); updateDayPlanTimes();
       if (isItinOpen() && itinId === d.id) renderItin();
     });
   }
@@ -415,38 +770,15 @@
   function renderPlan() {
     var d = cur(), o = settings(); if (!d) return;
     $('#f-date').value = d.date; $('#f-title').value = d.title || ''; $('#f-prep').value = o.preparedBy;
-    $('#start-pick').innerHTML = locChips('start', d.start); $('#end-pick').innerHTML = locChips('end', d.end);
-    $$('[data-veh]').forEach(function (b) { b.classList.toggle('is-active', b.getAttribute('data-veh') === d.vehicle); });
-    $('#tesla-opts').hidden = d.vehicle !== 'tesla'; $('#f-soc').value = d.startPct != null && d.startPct !== '' ? d.startPct : o.startPct;
-    $('#veh-note').textContent = d.vehicle === 'tesla' ? '2026 Tesla Model Y Dual Motor (Juniper). DC fast charging stops are added when the battery needs them.' : 'Gas car: no charging time is added.';
     var sub = $('#edit-sub') || $('#plan-sub');
     if (sub) sub.textContent = longDate(d.date) + (d.title ? ' · ' + d.title : '') + (d.finalized ? ' · Finalized' : '');
-    renderMeetings();
-    renderBreaks();
+    renderDayPlan();
     renderEditorFinalize();
   }
-  function renderMeetings() {
-    flushMeetings();
-    var d = cur(), box = $('#meetings');
-    if (!d.meetings.length) { box.innerHTML = '<div class="empty"><strong>No meetings yet</strong>Add the first meeting, or load a sample day.</div>'; return; }
-    box.innerHTML = d.meetings.map(function (m, i) {
-      var geo = !m.addr ? '' : (m.lat != null ? '<span class="badge ok geo-status" title="' + h(m.geoNote || '') + '">Located</span>' : (m.geoNote ? '<span class="badge bad geo-status" title="' + h(m.geoNote) + '">Couldn\u2019t find, check address</span>' : ''));
-      return '<div class="entry meeting" data-mid="' + m.id + '">' +
-        '<div class="entry-top"><div class="e-titlerow"><span class="badge">Meeting ' + (i + 1) + '</span>' + geo + '</div><div class="icon-row">' +
-        '<button class="icon-btn" data-act="up" title="Move up" ' + (i ? '' : 'disabled') + '>' + ICON.up + '</button><button class="icon-btn" data-act="down" title="Move down" ' + (i < d.meetings.length - 1 ? '' : 'disabled') + '>' + ICON.down + '</button>' +
-        '<button class="icon-btn del" data-act="del" title="Remove">' + ICON.del + '</button></div></div>' +
-        '<div class="grid2"><div class="field"><label>Meeting title</label><input type="text" data-f="title" value="' + h(m.title) + '" placeholder="e.g. Chamber lunch"></div>' +
-        '<div class="field"><label>Meeting address</label><input type="text" data-f="addr" value="' + h(m.addr) + '" placeholder="Street, city, WI"></div></div>' +
-        '<div class="field"><label>Description</label><textarea class="sm" data-f="desc" placeholder="What is the meeting about?">' + h(m.desc) + '</textarea></div>' +
-        '<div class="field"><label>Notes <span class="opt">staff only — on the staff sheet, not the clerk PDF</span></label><textarea class="sm" data-f="notes" placeholder="What staff should remember for this stop">' + h(m.notes) + '</textarea></div>' +
-        '<div class="grid3"><div class="field"><label>What to wear</label><input type="text" data-f="wear" value="' + h(m.wear) + '" placeholder="e.g. Business casual"></div>' +
-        '<div class="field"><label>Arrive by</label><input type="time" data-f="time" value="' + h(m.time) + '"></div>' +
-        '<div class="field"><label>Length (min) <span class="opt">optional</span></label><input type="number" min="5" step="5" data-f="dur" value="' + h(m.dur) + '" placeholder="' + settings().defaultDur + ' assumed"></div></div></div>';
-    }).join('');
-  }
-  function findM(el) { var e = el.closest('.meeting'); return e ? cur().meetings.find(function (m) { return m.id === e.getAttribute('data-mid'); }) : null; }
+  function renderMeetings() { renderDayPlan(); }
+  function findM(el) { var e = el.closest('.meeting[data-mid]'); return e ? cur().meetings.find(function (m) { return m.id === e.getAttribute('data-mid'); }) : null; }
   function setGeoBadge(m, state, title) {
-    var row = document.querySelector('.meeting[data-mid="' + m.id + '"] .e-titlerow') || document.querySelector('.brk[data-bid="' + m.id + '"] .e-titlerow'); if (!row) return;
+    var row = document.querySelector('.meeting[data-mid="' + m.id + '"] .e-titlerow') || document.querySelector('.brk[data-bid="' + m.id + '"] .e-titlerow') || document.querySelector('.chg[data-cid="' + m.id + '"] .e-titlerow'); if (!row) return;
     var badge = row.querySelector('.geo-status');
     if (state === 'empty') { if (badge) badge.remove(); return; }
     if (!badge) { badge = document.createElement('span'); badge.className = 'badge geo-status'; row.appendChild(badge); }
@@ -457,7 +789,7 @@
   }
   function flushMeetings() {
     if (!cur()) return;
-    $$('.meeting').forEach(function (el) {
+    $$('.meeting[data-mid]').forEach(function (el) {
       var m = cur().meetings.find(function (x) { return x.id === el.getAttribute('data-mid'); }); if (!m) return;
       $$('[data-f]', el).forEach(function (t) { writeField(m, t); });
     });
@@ -465,7 +797,7 @@
   function flushBreaks() {
     if (!cur()) return;
     ensureBreaks(cur());
-    $$('.brk').forEach(function (el) {
+    $$('.brk[data-bid]').forEach(function (el) {
       var b = cur().breaks.find(function (x) { return x.id === el.getAttribute('data-bid'); }); if (!b) return;
       $$('[data-bf]', el).forEach(function (t) { writeBreakField(b, t); });
     });
@@ -475,31 +807,10 @@
     var val = t.value;
     if (f === 'dur') val = val === '' ? '' : +val;
     if (f === 'time' && val) val = String(val).slice(0, 5);
+    if (f === 'time') { var shown = b.startMode === 'time' ? (b.time || '') : ''; if (val !== shown) { b.time = val; b.startMode = val ? 'time' : 'after'; } return; }
     b[f] = val;
   }
-  function renderBreaks() {
-    flushBreaks();
-    var d = cur(), box = $('#breaks'); if (!box || !d) return;
-    ensureBreaks(d);
-    if (!d.breaks.length) { box.innerHTML = '<div class="empty"><strong>No lunch or breaks</strong>Add a lunch or a short break between meetings.</div>'; return; }
-    box.innerHTML = d.breaks.map(function (b, i) {
-      var geo = !b.addr ? '' : (b.lat != null ? '<span class="badge ok geo-status" title="' + h(b.geoNote || '') + '">Located</span>' : (b.geoNote ? '<span class="badge bad geo-status" title="' + h(b.geoNote) + '">Couldn\u2019t find, check address</span>' : ''));
-      var afterOpts = '<option value="">Select a meeting</option>' + d.meetings.map(function (m, mi) {
-        return '<option value="' + h(m.id) + '"' + (b.afterId === m.id ? ' selected' : '') + '>After meeting ' + (mi + 1) + (m.title ? ' — ' + h(m.title) : '') + '</option>';
-      }).join('');
-      return '<div class="entry brk" data-bid="' + b.id + '">' +
-        '<div class="entry-top"><div class="e-titlerow"><span class="badge">' + h(breakLabel(b)) + '</span>' + geo + '</div>' +
-        '<div class="icon-row"><button class="icon-btn del" data-brk="del" title="Remove">' + ICON.del + '</button></div></div>' +
-        '<div class="grid3"><div class="field"><label>Type</label><select data-bf="type"><option value="lunch"' + (b.type === 'lunch' ? ' selected' : '') + '>Lunch</option><option value="break"' + (b.type !== 'lunch' ? ' selected' : '') + '>Break</option></select></div>' +
-        '<div class="field"><label>When</label><select data-bf="startMode"><option value="after"' + (b.startMode === 'after' ? ' selected' : '') + '>After a meeting</option><option value="time"' + (b.startMode !== 'after' ? ' selected' : '') + '>At a start time</option></select></div>' +
-        '<div class="field"><label>Length (min)</label><input type="number" min="5" step="5" data-bf="dur" value="' + h(b.dur) + '" placeholder="' + (b.type === 'lunch' ? '60' : '30') + '"></div></div>' +
-        (b.startMode === 'after'
-          ? '<div class="field"><label>After which meeting</label><select data-bf="afterId">' + afterOpts + '</select></div>'
-          : '<div class="field"><label>Start time</label><input type="time" data-bf="time" value="' + h(b.time) + '"></div>') +
-        '<div class="field"><label>Location <span class="opt">optional — routed if it can be found</span></label><input type="text" data-bf="addr" value="' + h(b.addr) + '" placeholder="Leave blank to stay at the previous stop"></div>' +
-        '<div class="field"><label>Note <span class="opt">optional — staff sheet and calendar only</span></label><input type="text" data-bf="notes" value="' + h(b.notes) + '" placeholder="e.g. Reservation under Callahan"></div></div>';
-    }).join('');
-  }
+  function renderBreaks() { renderDayPlan(); }
   function writeField(m, t) {
     var f = t.getAttribute('data-f'); if (!m || !f) return;
     var val = t.value;
@@ -507,6 +818,7 @@
     if (f === 'time' && val) val = String(val).slice(0, 5);
     m[f] = val;
   }
+  function hasItem(d, x) { return d.meetings.indexOf(x) >= 0 || (d.breaks || []).indexOf(x) >= 0 || (d.charges || []).indexOf(x) >= 0; }
   var locateTimers = {};
   function scheduleLocate(m, immediate) {
     clearTimeout(locateTimers[m.id]);
@@ -519,7 +831,7 @@
     m.geoSeq = (m.geoSeq || 0) + 1; var seq = m.geoSeq;
     setGeoBadge(m, 'locating');
     geocode(q).then(function (r) {
-      if (seq !== m.geoSeq || !cur() || cur().meetings.indexOf(m) < 0) return;
+      if (seq !== m.geoSeq || !cur() || !hasItem(cur(), m)) return;
       if (r) {
         m.lat = r.lat; m.lon = r.lon; m.geoAddr = q;
         m.geoNote = (r.partial ? 'Approximate: ' : 'Match: ') + r.name + (r.src ? ' (' + r.src + ')' : '');
@@ -530,7 +842,7 @@
       }
       touch(); recalc(true);
     }, function () {
-      if (seq !== m.geoSeq || !cur() || cur().meetings.indexOf(m) < 0) return;
+      if (seq !== m.geoSeq || !cur() || !hasItem(cur(), m)) return;
       m.geoNote = 'Couldn\u2019t find, check address'; setGeoBadge(m, 'bad', 'Address lookup failed');
       touch(); recalc(true);
     });
@@ -543,13 +855,14 @@
     if (p.skipped && p.skipped.length) warn += '<p class="red-note">Not in the route yet (needs an address that can be located and an arrive-by time): ' + h(p.skipped.join(', ')) + '</p>';
     var hasMeet = p.timeline.some(function (x) { return x.type === 'meeting'; });
     var rows = [
-      ['Leave ' + LOCS[d.start].label, hasMeet ? E.fmtT(p.leaveAt) : '—'],
-      ['Arrive at ' + LOCS[d.end].label, p.arriveEnd != null && hasMeet ? E.fmtT(p.arriveEnd) : '—'],
+      ['Leave ' + locOf(d, 'start').label, hasMeet ? E.fmtT(p.leaveAt) : '—'],
+      ['Arrive at ' + locOf(d, 'end').label, p.arriveEnd != null && hasMeet ? E.fmtT(p.arriveEnd) : '—'],
       ['Drive time', E.fmtDur(p.totals.drive)], ['Driving distance', Math.round(p.totals.miles) + ' mi']];
     if (p.tesla) { rows.push(['Charging added', p.totals.stops ? E.fmtDur(p.totals.charge) + ' (' + p.totals.stops + ' stop' + (p.totals.stops > 1 ? 's' : '') + ')' : 'None needed']); rows.push(['Battery at end', p.endPct != null ? Math.max(0, Math.round(p.endPct)) + '%' : '—']); }
-    var breakMin = 0; p.timeline.forEach(function (t) { if (t.type === 'break') breakMin += t.dur || 0; });
+    var breakMin = 0, chMin = 0, chN = 0; p.timeline.forEach(function (t) { if (isChargeT(t)) { chMin += t.dur || 0; chN++; } else if (t.type === 'break') breakMin += t.dur || 0; });
+    if (chN) rows.push(['Charging stops', E.fmtDur(chMin) + ' (' + chN + ' stop' + (chN > 1 ? 's' : '') + ')']);
     if (breakMin) rows.push(['Lunch / breaks', E.fmtDur(breakMin)]);
-    rows.push(['Total travel time', E.fmtDur(p.totals.drive + p.totals.charge)]);
+    rows.push(['Total travel time', E.fmtDur(p.totals.drive + p.totals.charge + chMin)]);
     el.innerHTML = '<div class="card-head"><h2>Day summary</h2><span class="badge ' + (p.estimate ? 'ovr' : 'ok') + '" id="sum-state">' + (p.estimate ? 'Estimate (offline)' : 'Live routing (OSRM)') + '</span></div>' +
       '<dl class="kv">' + rows.map(function (r) { return '<dt>' + r[0] + '</dt><dd>' + h(r[1]) + '</dd>'; }).join('') + '</dl>' + warn +
       (p.assumptions.length ? '<div class="assume"><strong>Assumptions</strong><ul>' + p.assumptions.map(function (a) { return '<li>' + h(a) + '</li>'; }).join('') + '</ul></div>' : '') +
@@ -600,6 +913,7 @@
     var n = 0;
     var bounds = L.latLngBounds(latlngs);
     p.nodes.forEach(function (nd) {
+      if (nd.kind === 'break' && nd.ref && nd.ref.type === 'charge') { if (nd.ref.b && nd.ref.b.lat != null) { addMapPin(nd.lat, nd.lon, '\u26A1', 'charge'); bounds.extend([nd.lat, nd.lon]); } return; }
       var lab = nd.kind === 'meeting' ? String(++n) : nd.kind === 'start' ? 'S' : nd.kind === 'break' ? ((nd.ref && nd.ref.type === 'lunch') ? 'L' : 'B') : 'E';
       var kind = nd.kind === 'meeting' ? 'meet' : nd.kind;
       addMapPin(nd.lat, nd.lon, lab, kind);
@@ -676,6 +990,9 @@
         html += tlRow(t.late ? 'late' : 'meet', 'Arrive by ' + E.fmtT(t.arriveBy), (m.title || 'Meeting'), (mm.addr ? h(mm.addr) + '<br>' : '') + (mm.desc ? h(mm.desc) + '<br>' : '') + (mm.wear ? 'Wear: ' + h(mm.wear) + '<br>' : '') + (mm.notes ? 'Notes: ' + h(mm.notes) + '<br>' : '') +
           (t.late ? 'Earliest arrival ' + E.fmtT(t.at) : 'Planned arrival ' + E.fmtT(t.at) + ' \u00b7 ' + E.fmtDur(Math.max(0, t.slack)) + ' to spare') + ' \u00b7 Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + ' \u00b7 Leave ' + E.fmtT(t.departAt) +
           (t.near && t.stay >= 90 ? '<br><span class="muted">Idle ' + E.fmtDur(t.stay) + ' here; ' + h(t.near.st.n) + ' is ' + t.near.d.toFixed(1) + ' mi away if you want to top up while parked.</span>' : ''), pct, true);
+      } else if (isChargeT(t)) {
+        var cb = t.br || {}, cloc = (t.node && t.node.addr) ? h(t.node.addr) : 'At the previous stop';
+        html += tlRow('charge', E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), 'Charging stop', cloc + '<br>Length ' + E.fmtDur(t.dur) + (cb.notes ? '<br>Note: ' + h(cb.notes) : ''), pct);
       } else if (t.type === 'break') {
         var br = t.br || {}, loc = (t.node && t.node.addr) ? h(t.node.addr) : 'Stays at the previous stop';
         html += tlRow('break', E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), t.node.label || (br.type === 'lunch' ? 'Lunch' : 'Break'), loc + '<br>Length ' + E.fmtDur(t.dur) + (t.assumed ? ' <span class="badge ovr">assumed</span>' : '') + (br.notes ? '<br>Note: ' + h(br.notes) : ''), pct);
@@ -707,6 +1024,9 @@
       if (t.type === 'drive') ev.push({ uid: d.id + '-d' + i, title: 'Drive: ' + t.from.label + ' → ' + (t.sub === t.subN - 1 ? t.to.label : 'charger stop') + ' (' + Math.round(t.miles) + ' mi)', desc: E.fmtDur(t.end - t.at) + ' drive, ' + Math.round(t.miles) + ' miles.' + (p.estimate ? ' Estimated times.' : ''), loc: t.from.addr, start: t.at, end: t.end, alarm: i === 1 ? 30 : null, cat: 'Drive' });
       else if (t.type === 'charge') ev.push({ uid: d.id + '-c' + i, title: 'DC fast charge: ' + t.stop.st.n, desc: 'About ' + Math.round(t.end - t.at) + ' min. ' + Math.round(t.pctIn) + '% to ' + Math.round(t.pctOut) + '%. ' + t.stop.st.net + ', up to ' + t.stop.kw + ' kW.', loc: t.stop.st.n + ', ' + t.stop.st.a + ', ' + t.stop.st.c + ', WI', start: t.at, end: t.end, cat: 'Charging' });
       else if (t.type === 'meeting') { var m = t.meeting.m, endAt = t.arriveBy + t.dur; ev.push({ uid: d.id + '-m' + (++n), title: m.title || 'Meeting', desc: [m.desc, m.wear ? 'What to wear: ' + m.wear : '', m.notes ? 'Notes: ' + m.notes : '', 'Arrive by ' + E.fmtT(t.arriveBy), t.assumed ? 'Length not entered; ' + t.dur + ' min assumed.' : ''].filter(Boolean).join('\n'), loc: m.addr, start: t.arriveBy, end: endAt, alarm: 15, cat: 'Meeting' }); }
+      else if (isChargeT(t)) {
+        ev.push({ uid: d.id + '-c' + i, title: 'Charging stop', desc: ['About ' + Math.round(t.dur) + ' min.', t.br.notes ? 'Note: ' + t.br.notes : ''].filter(Boolean).join('\n'), loc: (t.node && t.node.addr) || '', start: t.at, end: t.end, cat: 'Charging' });
+      }
       else if (t.type === 'break') {
         var br = t.br || {}, lab = (t.node && t.node.label) || (br.type === 'lunch' ? 'Lunch' : 'Break');
         ev.push({ uid: d.id + '-b' + i, title: lab, desc: [br.type === 'lunch' ? 'Lunch break' : 'Break', t.assumed ? 'Length not entered; ' + t.dur + ' min assumed.' : ('Length: ' + t.dur + ' min'), br.notes ? 'Note: ' + br.notes : ''].filter(Boolean).join('\n'), loc: (t.node && t.node.addr) || '', start: t.at, end: t.end, cat: br.type === 'lunch' ? 'Lunch' : 'Break' });
@@ -718,21 +1038,30 @@
     var blob = data instanceof Blob ? data : new Blob([data], { type: mime }), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
   function makeIcs() { var d = viewDay(), p = viewPlan(); return window.DDPIcs.build(d, icsEvents(d, p)); }
+  function publishSummary(d, p) {   // v7b PlaceNames: additive fields so the phone can show a saved place by name and pin Start/End correctly
+    var s = summaryOut(d, p), st = locOf(d, 'start'), en = locOf(d, 'end');
+    s.startLabel = st.label; s.endLabel = en.label; s.startAddr = st.addr; s.endAddr = en.addr;
+    s.startLat = st.unresolved ? null : st.lat; s.startLon = st.unresolved ? null : st.lon;
+    s.endLat = en.unresolved ? null : en.lat; s.endLon = en.unresolved ? null : en.lon;
+    s.startCustom = !LOCS[d.start]; s.endCustom = !LOCS[d.end];
+    return s;
+  }
   function summaryOut(d, p) { // compact finalized output the phone app reads (no keys, no tokens)
     var items = [];
     p.timeline.forEach(function (t) {
       if (t.type === 'meeting') items.push({ k: 'meeting', title: t.meeting.title, addr: t.meeting.m.addr, wear: t.meeting.m.wear, desc: t.meeting.m.desc, notes: t.meeting.m.notes, lat: t.node.lat, lon: t.node.lon, by: t.arriveBy, plannedArrive: t.at, departAt: t.departAt });
       else if (t.type === 'charge') items.push({ k: 'charge', title: t.stop.st.n, addr: t.stop.st.a + ', ' + t.stop.st.c, lat: t.stop.st.la, lon: t.stop.st.lo, at: t.at, mins: Math.round(t.end - t.at) });
       else if (t.type === 'drive') items.push({ k: 'drive', to: t.to.label, at: t.at, end: t.end, miles: Math.round(t.miles) });
+      else if (isChargeT(t)) items.push({ k: 'charge', title: 'Charging stop', addr: (t.node && t.node.addr) || '', lat: t.node && t.node.lat, lon: t.node && t.node.lon, at: t.at, mins: Math.round(t.dur), notes: (t.br && t.br.notes) || '' });
       else if (t.type === 'break') items.push({ k: 'break', type: (t.br && t.br.type) || 'break', title: (t.node && t.node.label) || 'Break', addr: (t.node && t.node.addr) || '', notes: (t.br && t.br.notes) || '', at: t.at, end: t.end, dur: t.dur });
     });
-    return { date: d.date, start: LOCS[d.start].label, end: LOCS[d.end].label, leaveAt: p.leaveAt, arriveEnd: p.arriveEnd, vehicle: d.vehicle, items: items };
+    return { date: d.date, start: locOf(d, 'start').label, end: locOf(d, 'end').label, leaveAt: p.leaveAt, arriveEnd: p.arriveEnd, vehicle: d.vehicle, items: items };
   }
   function staffOpts(d, p) {
     var info = clerkInfo(), o = settings();
     var rows = [];
     (p.timeline || []).forEach(function (t) {
-      if (t.type === 'start') rows.push({ kind: 'start', time: E.fmtT(t.at), title: 'Leave ' + t.node.label, lines: [['', t.node.addr], ['Vehicle', vehLabel(d.vehicle, true)]] });
+      if (t.type === 'start') rows.push({ kind: 'start', time: E.fmtT(t.at), title: 'Leave ' + t.node.label, lines: [['', t.node.addr]] });
       else if (t.type === 'drive') rows.push({ kind: 'drive', time: E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), title: 'Drive to ' + (t.sub === t.subN - 1 ? t.to.label : 'charger stop'), lines: [['', Math.round(t.miles) + ' mi \u00b7 ' + E.fmtDur(t.end - t.at) + (p.estimate ? ' (estimate)' : '')]] });
       else if (t.type === 'charge') rows.push({ kind: 'charge', time: E.fmtT(t.at) + ' \u2013 ' + E.fmtT(t.end), title: 'DC fast charge: ' + t.stop.st.n, lines: [['Location', t.stop.st.a + ', ' + t.stop.st.c], ['Network', t.stop.st.net + ' \u00b7 up to ' + t.stop.kw + ' kW \u00b7 ' + t.stop.st.p + ' ports' + (t.stop.adapter ? ' \u00b7 CCS (needs adapter)' : ' \u00b7 Tesla/NACS connector')], ['Charge', Math.round(t.pctIn) + '% to ' + Math.round(t.pctOut) + '% \u00b7 adds ' + E.fmtDur(t.end - t.at)]] });
       else if (t.type === 'meeting') {
@@ -741,6 +1070,12 @@
           ['Location', m.addr], ['', m.desc], ['Wear', m.wear], ['Duration', E.fmtDur(t.dur) + (t.assumed ? ' (assumed; length was not entered)' : '')],
           ['Arrival', t.late ? 'Earliest arrival ' + E.fmtT(t.at) + ' (late)' : 'Planned arrival ' + E.fmtT(t.at) + ' \u00b7 leave ' + E.fmtT(t.departAt)],
           ['Notes', m.notes]
+        ] });
+      } else if (isChargeT(t)) {
+        rows.push({ kind: 'charge', time: E.fmtT(t.at) + ' – ' + E.fmtT(t.end), title: 'Charging stop', lines: [
+          ['Location', (t.node && t.node.addr) || 'At the previous stop'],
+          ['Duration', E.fmtDur(t.dur)],
+          ['Note', t.br.notes]
         ] });
       } else if (t.type === 'break') {
         var br = t.br || {};
@@ -753,12 +1088,13 @@
     });
     var totals = E.fmtDur(p.totals.drive) + ' driving \u00b7 ' + Math.round(p.totals.miles) + ' mi';
     if (p.tesla) totals += ' \u00b7 charging ' + (p.totals.stops ? E.fmtDur(p.totals.charge) + ' (' + p.totals.stops + ' stop' + (p.totals.stops > 1 ? 's' : '') + ')' : 'none needed');
-    var breakMin = 0; (p.timeline || []).forEach(function (t) { if (t.type === 'break') breakMin += t.dur || 0; });
+    var breakMin = 0, chMin = 0, chN = 0; (p.timeline || []).forEach(function (t) { if (isChargeT(t)) { chMin += t.dur || 0; chN++; } else if (t.type === 'break') breakMin += t.dur || 0; });
+    if (chN) totals += ' \u00b7 charging stops ' + E.fmtDur(chMin);
     if (breakMin) totals += ' \u00b7 lunch/breaks ' + E.fmtDur(breakMin);
     return Object.assign({}, info, {
-      vehicle: vehLabel(d.vehicle, true),
-      startLabel: LOCS[d.start].label, startAddr: LOCS[d.start].addr,
-      endLabel: LOCS[d.end].label, endAddr: LOCS[d.end].addr,
+      vehicle: '',
+      startLabel: locOf(d, 'start').label, startAddr: locOf(d, 'start').addr,
+      endLabel: locOf(d, 'end').label, endAddr: locOf(d, 'end').addr,
       leaveAt: E.fmtT(p.leaveAt), arriveEnd: E.fmtT(p.arriveEnd), totals: totals, rows: rows
     });
   }
@@ -773,7 +1109,7 @@
       rows.push({ at: t, time: E.fmtT(t), endTime: dur ? E.fmtT(t + dur) : '', title: m.title || 'Meeting', desc: m.desc, addr: m.addr });
     });
     ((p && p.timeline) || []).forEach(function (t) {
-      if (t.type !== 'break' || t.at == null) return;
+      if (t.type !== 'break' || t.at == null || isChargeT(t)) return;
       var lunch = (t.br && t.br.type) === 'lunch';
       rows.push({ at: t.at, kind: 'break', breakType: lunch ? 'lunch' : 'break', sep: 'dash', time: E.fmtT(t.at), endTime: t.end != null ? E.fmtT(t.end) : '', title: lunch ? 'Break for Lunch' : 'Break' });
     });
@@ -821,7 +1157,7 @@
     var d = viewDay(), p = viewPlan(), fin = finalizeState(d); if (!fin.ok || !p) return;
     var pack = filePack(), v = window.DDPIcs.validate(pack.ics.text);
     if (!v.ok) { alert('Calendar file failed its check: ' + v.errors.join('; ')); return; }
-    var summary = summaryOut(d, p);
+    var summary = publishSummary(d, p);
     d.finalized = { at: Date.now(), check: v.events + ' events OK', summary: summary }; touch(d);
     if (itinPlanCache[d.id]) delete itinPlanCache[d.id];
     renderItin(); renderPlan(); renderEditorFinalize(); renderDaysList();
@@ -852,7 +1188,7 @@
     box.innerHTML = ids.map(function (id) {
       var d = S.days[id], nB = (d.breaks || []).length;
       return '<div class="entry" data-did="' + id + '"><div class="entry-top"><div class="e-main"><div class="e-titlerow"><span class="e-title">' + h(longDate(id)) + '</span>' + (d.finalized ? '<span class="badge ok">Finalized</span>' : '<span class="badge off">Draft</span>') + (d.sample ? '<span class="badge ovr">Sample</span>' : '') + '</div>' +
-        '<div class="e-meta">' + d.meetings.length + ' meeting' + (d.meetings.length === 1 ? '' : 's') + (nB ? ' · ' + nB + ' break' + (nB === 1 ? '' : 's') : '') + ' · ' + vehLabel(d.vehicle) + ' · ' + h(LOCS[d.start].label) + ' → ' + h(LOCS[d.end].label) + (d.title ? ' · ' + h(d.title) : '') + '</div></div>' +
+        '<div class="e-meta">' + d.meetings.length + ' meeting' + (d.meetings.length === 1 ? '' : 's') + (nB ? ' · ' + nB + ' break' + (nB === 1 ? '' : 's') : '') + ((d.charges || []).length ? ' · ' + d.charges.length + ' charging stop' + (d.charges.length === 1 ? '' : 's') : '') + ' · ' + h(locOf(d, 'start').label) + ' → ' + h(locOf(d, 'end').label) + (d.title ? ' · ' + h(d.title) : '') + '</div></div>' +
         '<div class="e-btns"><button class="primary" data-day="open">Open / Edit</button><button class="ghost" data-day="dup">Duplicate to another date</button><button class="ghost" data-day="del">Delete</button></div></div></div>';
     }).join('');
   }
@@ -863,18 +1199,12 @@
 
   /* ---------- settings ---------- */
   var SET_FIELDS = [
-    ['range', 'Winter usable range at 100% (mi)', 'The Model Y Dual Motor is rated about 320 mi. Cold weather, 70 mph and the heater cut that to roughly 250–280 mi.'],
-    ['startPct', 'Battery % when leaving the start', 'Can also be set per day on the Plan day tab.'],
-    ['buffer', 'Battery % to keep at the end', ''], ['stopBuffer', 'Battery % to have when arriving at a charger', ''], ['chargeTo', 'Charge up to (%)', 'DC fast charging slows a lot past 80%.'],
-    ['stopOverhead', 'Minutes of overhead per charging stop', 'Exit, park, plug in, leave.'], ['maxOffRoute', 'Max miles a charger may be from the route', ''],
     ['driveFactor', 'Drive time multiplier', 'Router time × this for traffic and winter. 1.00 = router time.'], ['earlyBuffer', 'Arrive this many minutes early', ''], ['defaultDur', 'Meeting length if left blank (min)', 'Shown as an assumption wherever it is used.']];
   function renderSettings() {
     var o = settings();
     $('#set-fields').innerHTML = SET_FIELDS.map(function (f) { return '<div class="field"><label>' + f[1] + '</label><input type="number" step="any" data-set="' + f[0] + '" value="' + o[f[0]] + '">' + (f[2] ? '<p class="muted small-note" style="margin:0">' + f[2] + '</p>' : '') + '</div>'; }).join('');
-    $('#set-ccs').checked = o.allowCcs;
+    renderPlaces();
     renderScriptSettings();
-    var meta = window.DDP_CHARGER_META || {};
-    $('#set-data').textContent = (meta.count || CH.length) + ' public DC fast stations in Wisconsin · source: ' + (meta.source || '') + ' · snapshot ' + (meta.snapshot || '');
   }
 
   /* ---------- wiring ---------- */
@@ -889,23 +1219,20 @@
       else if (t.dataset.go) show(t.dataset.go);
       else if (t.dataset.pick) { var d = cur(); if (!d) return; d[t.dataset.pick] = t.dataset.v; touch(); renderPlan(); recalc(true); }
       else if (t.dataset.veh) { var d2 = cur(); if (!d2) return; d2.vehicle = t.dataset.veh; touch(); renderPlan(); recalc(true); }
-      else if (t.dataset.act) { var m = findM(t), dd = cur(), i = dd.meetings.indexOf(m);
-        if (t.dataset.act === 'del') dd.meetings.splice(i, 1); else { var j = i + (t.dataset.act === 'up' ? -1 : 1); if (j < 0 || j >= dd.meetings.length) return; dd.meetings.splice(i, 1); dd.meetings.splice(j, 0, m); }
-        touch(); renderMeetings(); recalc(true); }
-      else if (t.id === 'btn-add') { if (!cur()) return; cur().meetings.push({ id: uid(), title: '', desc: '', notes: '', wear: '', addr: '', lat: null, lon: null, time: '', dur: '' }); touch(); renderMeetings(); var l = $$('.meeting').pop(); if (l) { l.scrollIntoView({ block: 'center' }); $('input', l).focus(); } }
+      else if (t.dataset.act === 'del' || t.dataset.chg === 'del') { var st0 = t.closest('.stop.item'); if (st0) removeItem(st0.getAttribute('data-id')); }
+      else if (t.dataset.toggle) { flushMeetings(); flushBreaks(); flushCharges(); collapsed[t.dataset.toggle] = !collapsed[t.dataset.toggle]; renderDayPlan(); }
+      else if (t.dataset.fold) { flushMeetings(); flushBreaks(); flushCharges(); collapsed[t.dataset.fold] = true; if (cur()) touch(); renderDayPlan(); recalc(true); }
+      else if (t.id === 'btn-col-all' || t.id === 'btn-exp-all') { if (!cur()) return; flushMeetings(); flushBreaks(); flushCharges(); dayItems(cur()).forEach(function (it) { collapsed[it.id] = t.id === 'btn-col-all'; }); renderDayPlan(); }
+      else if (t.id === 'btn-add') addItem('meeting');
+      else if (t.id === 'btn-add-charge') addItem('charge');
+      else if (t.id === 'btn-manual-charge') { var dm = cur(); if (!dm) return; ensureCharges(dm); touch(); renderDayPlan(); recalc(true); }
+      else if (t.dataset.saveloc) saveLocation(t.dataset.saveloc);
+      else if (t.dataset.delplace) { var pid = t.dataset.delplace, pl = findPlace(pid); if (!pl) return; confirmDlg('Remove \u201c' + pl.label + '\u201d from the saved list? Days that already use it keep the address.', function () { S.settings.places = placesList().filter(function (x) { return x.id !== pid; }); touch(); renderSettings(); if (cur()) renderDayPlan(); }, 'Remove'); }
       else if (t.id === 'btn-new') { newDay(); touch(); renderAll(); openEditor(S.current); }
       else if (t.id === 'btn-save-day') saveAndReturn();
       else if (t.id === 'btn-fin' || t.id === 'btn-fin-plan') finalize();
-      else if (t.id === 'btn-add-lunch' || t.id === 'btn-add-break') {
-        if (!cur()) return;
-        ensureBreaks(cur()).push({ id: uid(), type: t.id === 'btn-add-lunch' ? 'lunch' : 'break', startMode: 'after', afterId: (cur().meetings[0] && cur().meetings[0].id) || '', time: '', dur: t.id === 'btn-add-lunch' ? 60 : 30, addr: '', notes: '', lat: null, lon: null });
-        touch(); renderBreaks(); recalc(true);
-      }
-      else if (t.dataset.brk === 'del') {
-        var bid = t.closest('[data-bid]') && t.closest('[data-bid]').getAttribute('data-bid');
-        cur().breaks = ensureBreaks(cur()).filter(function (b) { return b.id !== bid; });
-        touch(); renderBreaks(); recalc(true);
-      }
+      else if (t.id === 'btn-add-lunch' || t.id === 'btn-add-break') addItem(t.id === 'btn-add-lunch' ? 'lunch' : 'break');
+      else if (t.dataset.brk === 'del') { var st1 = t.closest('.stop.item'); if (st1) removeItem(st1.getAttribute('data-id')); }
       else if (t.id === 'btn-pdf' || t.id === 'dl-clerk') { var f = (lastPack && lastPack.clerk) || filePack().clerk; if (t.id === 'btn-pdf') lastPack = filePack(); f = lastPack.clerk; download(f.name, f.mime, f.data); }
       else if (t.id === 'btn-staff-pdf' || t.id === 'dl-staff') { lastPack = lastPack || filePack(); if (t.id === 'btn-staff-pdf') lastPack = filePack(); download(lastPack.staff.name, lastPack.staff.mime, lastPack.staff.data); }
       else if (t.id === 'dl-ics') { lastPack = lastPack || filePack(); download(lastPack.ics.name, lastPack.ics.mime, lastPack.ics.data); }
@@ -949,6 +1276,8 @@
       else if (t.id === 'f-prep') { S.settings.preparedBy = t.value; touch(); }
       else if (t.id === 'f-soc') { if (!d) return; d.startPct = t.value === '' ? null : +t.value; touch(); recalc(); }
       else if (t.dataset && t.dataset.set) { S.settings[t.dataset.set] = +t.value; touch(); cacheLegs = {}; recalc(); }
+      else if (t.dataset && t.dataset.cf) { var c = findC(t); if (c) { writeChargeField(c, t); touch(); if (t.getAttribute('data-cf') === 'addr') scheduleLocate(c, false); else recalc(); } }
+      else if (t.dataset && t.dataset.endaddr) { if (!d) return; var w = t.dataset.endaddr, cc = d[w + 'Custom'] || (d[w + 'Custom'] = { addr: '', lat: null, lon: null }); if (cc.addr !== t.value) { cc.addr = t.value; cc.lat = cc.lon = null; cc.geoNote = ''; delete cc.placeId; delete cc.label; } touch(); locateEnd(w, false); }
     });
     document.addEventListener('change', function (e) {
       var t = e.target, d = cur();
@@ -958,17 +1287,26 @@
         if (b2) { writeBreakField(b2, t); touch(); if (t.getAttribute('data-bf') === 'addr') scheduleLocate(b2, true); else if (t.getAttribute('data-bf') === 'startMode' || t.getAttribute('data-bf') === 'type') renderBreaks(); else recalc(true); }
       }
       else if (t.id === 'f-date') { if (!d || !t.value) return; var old = d.id; if (S.days[t.value] && t.value !== old) { toast('A day is already saved for that date. Opening it.'); S.current = t.value; } else { delete S.days[old]; d.id = d.date = t.value; S.days[t.value] = d; S.current = t.value; d.finalized = null; } touch(); renderAll(); recalc(true); }
-      else if (t.id === 'set-ccs') { S.settings.allowCcs = t.checked; touch(); recalc(true); }
+      else if (t.dataset && t.dataset.end) setEnd(t.dataset.end, t.value);
+      else if (t.dataset && t.dataset.cf) { var c2 = findC(t); if (c2) { writeChargeField(c2, t); touch(); if (t.getAttribute('data-cf') === 'addr') scheduleLocate(c2, true); else recalc(true); } }
     });
     document.addEventListener('focusout', function (e) {
       var t = e.target;
       if (t.dataset && t.dataset.f) onField(t, 'blur');
+      else if (t.dataset && t.dataset.endaddr) locateEnd(t.dataset.endaddr, true);
       else if (t.dataset && t.dataset.bf === 'addr') {
         var bEl3 = t.closest('.brk'), b3 = bEl3 && cur() && cur().breaks.find(function (x) { return x.id === bEl3.getAttribute('data-bid'); });
         if (b3) { writeBreakField(b3, t); touch(); scheduleLocate(b3, true); }
       }
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.f === 'addr') e.target.blur(); });
+    document.addEventListener('click', function (e) {   // tap a folded line to reopen it
+      if (!e.target.closest || e.target.closest('button, a, .grip')) return;
+      var c = e.target.closest('#dayplan .entry.compact'); if (!c) return;
+      collapsed[c.getAttribute('data-open')] = false; renderDayPlan();
+      var el = document.querySelector('.stop.item[data-id="' + c.getAttribute('data-open') + '"]'); if (el) el.scrollIntoView({ block: 'nearest' });
+    });
+    wireDrag();
   }
   function simulateOther() { // demo of rev conflict + merge: writes a new day straight into the simulated backend
     var b = Store.backend(); b.get().then(function (r) { var st = r.has ? JSON.parse(r.body) : { v: 1, settings: {}, days: {} }; var id = addDays(ctToday(), 3); st.days[id] = { id: id, date: id, title: 'Added from another device', start: 'pr', end: 'pr', vehicle: 'gas', meetings: [{ id: uid(), title: 'Added on another device', desc: '', wear: '', addr: 'Madison, WI', lat: 43.0731, lon: -89.4012, time: '10:00', dur: 30 }], breaks: [], finalized: null, updatedAt: Date.now() }; return b.put(JSON.stringify(st), r.rev); }).then(function () { touch(); });
@@ -1114,14 +1452,17 @@
     var backend = Store.backend();
     if (!backend || typeof backend.finalize !== 'function') return Promise.resolve();
     summary = Object.assign({}, summary, {
-      startAddr: LOCS[d.start] && LOCS[d.start].addr,
-      endAddr: LOCS[d.end] && LOCS[d.end].addr,
+      startAddr: locOf(d, 'start').addr,
+      endAddr: locOf(d, 'end').addr,
+      startLabel: locOf(d, 'start').label,
+      endLabel: locOf(d, 'end').label,
       preparedBy: settings().preparedBy,
       leaveAt: p.leaveAt,
       arriveEnd: p.arriveEnd,
       totals: (function () {
         var t = E.fmtDur(p.totals.drive) + ' driving · ' + Math.round(p.totals.miles) + ' mi';
         if (p.tesla) t += ' · charging ' + (p.totals.stops ? E.fmtDur(p.totals.charge) : 'none needed');
+        var cm = 0; p.timeline.forEach(function (x) { if (isChargeT(x)) cm += x.dur || 0; }); if (cm) t += ' · charging stops ' + E.fmtDur(cm);
         return t;
       })(),
       legs: (p.legs || []).map(function (lg, i) {
@@ -1130,13 +1471,15 @@
       chargeStops: ((p.charge && p.charge.stops) || []).map(function (s, i) {
         var st = s.st || {};
         return { name: st.n, addr: st.a, city: st.c, network: st.net, kw: s.kw || st.kw, ports: st.p, connector: st.nat ? 'Tesla/NACS' : 'CCS', arrivePct: s.pctIn, departPct: s.pctOut, minutes: s.minutes, offRouteMi: s.off, lat: st.la, lon: st.lo, legSort: i };
-      })
+      }).concat(p.timeline.filter(isChargeT).map(function (x, i) {
+        return { name: 'Charging stop', addr: (x.node && x.node.addr) || '', city: '', network: '', kw: '', ports: '', connector: '', arrivePct: '', departPct: '', minutes: Math.round(x.dur), offRouteMi: '', lat: x.node && x.node.lat, lon: x.node && x.node.lon, legSort: 100 + i, manual: true, notes: (x.br && x.br.notes) || '' };
+      }))
     });
     var clerkP = pack.clerk.data instanceof Blob ? blobToB64(pack.clerk.data) : Promise.resolve(pack.clerk.data);
     var staffP = pack.staff.data instanceof Blob ? blobToB64(pack.staff.data) : Promise.resolve(pack.staff.data);
     return Promise.all([clerkP, staffP]).then(function (parts) {
       return backend.finalize({
-        day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, updatedAt: d.updatedAt, preparedBy: settings().preparedBy },
+        day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, preparedBy: settings().preparedBy },
         summary: summary,
         files: { clerk: parts[0], staff: parts[1], ics: pack.ics.text }
       });
@@ -1148,6 +1491,8 @@
       state: function () { return S; }, plan: function () { return plan; }, sampleDay: sampleDay, show: show, recalc: recalc,
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
+      staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v7b-DragStops',
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,
