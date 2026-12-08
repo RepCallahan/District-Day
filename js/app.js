@@ -1243,12 +1243,12 @@
     var o = settings(), tesla = p.tesla, fin = finalizeState(d), ml = mapLinks(p), html = '';
     var warn = p.warnings.map(function (w) { return '<p class="red-note">' + h(w.text) + '</p>'; }).join('');
     var act = '<div class="itin-actions card"><div class="row-actions" style="margin:0">' +
-      '<button class="primary" id="btn-fin"' + (fin.ok ? '' : ' disabled') + '>' + (d.finalized ? 'Finalize again and download files' : 'Finalize District Day') + '</button>' +
+      '<button class="primary" id="btn-fin"' + (fin.ok ? '' : ' disabled') + '>' + (d.finalized ? 'Finalize again' : 'Finalize District Day') + '</button>' +
       '<button class="ghost" id="btn-pdf">Download clerk PDF</button><button class="ghost" id="btn-staff-pdf">Download staff sheet PDF</button><button class="ghost" id="btn-print-clerk">Print clerk sheet</button><button class="ghost" id="btn-print-full">Print full itinerary</button>' +
       '<a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.a) + '">Apple Maps route</a></div>' +
-      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds two files: the clerk PDF (meetings only) and the staff itinerary PDF (including lunch and breaks). Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>' +
+      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>' +
       (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT \u00b7 Calendar check: ' + h(d.finalized.check) + '</p>' +
-        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Two files are ready. If your browser (especially Safari) blocked the second download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>' : '') + '<div id="itin-status"></div></div>';
+        '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Download the clerk PDF or the staff sheet PDF when you want them.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>' : '') + '<div id="itin-status"></div></div>';
     if (actions) actions.innerHTML = act;
     html += warn + '<div class="tl card">';
     p.timeline.forEach(function (t) {
@@ -1421,24 +1421,23 @@
     var btn = $('#btn-fin-plan'); if (btn) btn.disabled = !(fin.ok && hasMeet);
     var html = '';
     if (!hasMeet) html += '<p class="muted small-note">Add at least one meeting with an address and arrive-by time before you finalize.</p>';
-    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected) and builds two files: the clerk PDF (meetings only) and the staff itinerary PDF (including lunch and breaks). Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>';
+    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>';
     if (d.finalized) html += '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT · Calendar check: ' + h(d.finalized.check) + '</p>' +
-      '<div class="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Two files are ready. If your browser blocked the second download, use the buttons below.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>';
+      '<div class="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Download the clerk PDF or the staff sheet PDF when you want them.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>';
     box.innerHTML = html;
   }
   function finalize() {
     var d = viewDay(), p = viewPlan(), fin = finalizeState(d); if (!fin.ok || !p) return;
-    var pack = filePack(), v = window.DDPIcs.validate(pack.ics.text);
+    var icsText = makeIcs(), v = window.DDPIcs.validate(icsText);   // v11 PdfOnClick: finalize no longer builds the PDFs
     if (!v.ok) { alert('Calendar file failed its check: ' + v.errors.join('; ')); return; }
     var summary = publishSummary(d, p);
     if (!d.uid) d.uid = dayUid();   // v10: this finalized copy carries the day's own id
     d.finalized = { at: Date.now(), check: v.events + ' events OK', summary: summary }; touch(d);
     if (itinPlanCache[d.id]) delete itinPlanCache[d.id];
     renderItin(); renderPlan(); renderEditorFinalize(); renderDaysList();
-    offerPack(pack, true);
-    publishFinalized(d, p, pack, summary);
-    toast('Finalized. Two files are ready: clerk PDF and staff sheet. The calendar updates on its own.');
-    return pack;
+    publishFinalized(d, p, null, summary);   // v11: no PDF files sent (no Drive save)
+    toast('Finalized. The day is published for staff phones and the calendar. Download the PDFs with the buttons when you want them.');
+    return true;
   }
   function renderClerkSheet() {   // v6 ClerkFormat: same layout as the clerk PDF
     var info = clerkInfo(), rows = clerkRows(), A6 = window.DDPClerkAssets;
@@ -1512,8 +1511,8 @@
       else if (t.id === 'btn-fin' || t.id === 'btn-fin-plan') finalize();
       else if (t.id === 'btn-add-lunch' || t.id === 'btn-add-break') addItem(t.id === 'btn-add-lunch' ? 'lunch' : 'break');
       else if (t.dataset.brk === 'del') { var st1 = t.closest('.stop.item'); if (st1) removeItem(st1.getAttribute('data-id')); }
-      else if (t.id === 'btn-pdf' || t.id === 'dl-clerk') { var f = (lastPack && lastPack.clerk) || filePack().clerk; if (t.id === 'btn-pdf') lastPack = filePack(); f = lastPack.clerk; download(f.name, f.mime, f.data); }
-      else if (t.id === 'btn-staff-pdf' || t.id === 'dl-staff') { lastPack = lastPack || filePack(); if (t.id === 'btn-staff-pdf') lastPack = filePack(); download(lastPack.staff.name, lastPack.staff.mime, lastPack.staff.data); }
+      else if (t.id === 'btn-pdf' || t.id === 'dl-clerk') { lastPack = filePack(); download(lastPack.clerk.name, lastPack.clerk.mime, lastPack.clerk.data); }   // v11: built fresh on click
+      else if (t.id === 'btn-staff-pdf' || t.id === 'dl-staff') { lastPack = filePack(); download(lastPack.staff.name, lastPack.staff.mime, lastPack.staff.data); }
       else if (t.dataset && t.dataset.relocate) relocateItem(t.dataset.relocate);
       else if (t.id === 'btn-reopen') reopenDay();
       else if (t.dataset && t.dataset.npPhoto) viewStaffPhoto(t.dataset.npPhoto, t.dataset.npCap || '');
@@ -1760,16 +1759,14 @@
         return { name: 'Charging stop', addr: (x.node && x.node.addr) || '', city: '', network: '', kw: '', ports: '', connector: '', arrivePct: '', departPct: '', minutes: Math.round(x.dur), offRouteMi: '', lat: x.node && x.node.lat, lon: x.node && x.node.lon, legSort: 100 + i, manual: true, notes: (x.br && x.br.notes) || '' };
       }))
     });
-    var clerkP = pack.clerk.data instanceof Blob ? blobToB64(pack.clerk.data) : Promise.resolve(pack.clerk.data);
-    var staffP = pack.staff.data instanceof Blob ? blobToB64(pack.staff.data) : Promise.resolve(pack.staff.data);
-    return Promise.all([clerkP, staffP]).then(function (parts) {
+    return Promise.resolve().then(function () {   // v11 PdfOnClick: no clerk/staff PDF is built or sent to Google Drive
       return backend.finalize({
         day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, uid: d.uid || '', preparedBy: settings().preparedBy },
         summary: summary,
-        files: { clerk: parts[0], staff: parts[1] }   // v8: no calendar file to Drive (old .ics files there are left alone)
+        files: {}   // v11: no files (District Day script v7 saves nothing to Drive)
       });
-    }).then(function () { toast('Finalized day saved to Google Drive and the District Day sheet.'); },
-      function (err) { toast('Files downloaded, but Google publish failed (' + ((err && err.code) || 'error') + '). Check the Web App URL in Settings.'); });
+    }).then(function () { toast('Finalized day saved to the District Day sheet.'); },
+      function (err) { toast('Finalized here, but Google publish failed (' + ((err && err.code) || 'error') + '). Check the Web App URL in Settings.'); });
   }
   /* ---------- v8 NotesPhotos: staff notes and photos under each meeting (read-only; added in the Office Hub phone app) ---------- */
   var STAFF = {}, STAFF_TTL = 60000;
@@ -1847,7 +1844,7 @@
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
-      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v10-HideDeleted', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v11-PdfOnClick', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,
