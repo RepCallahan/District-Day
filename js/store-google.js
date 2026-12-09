@@ -110,11 +110,11 @@
 
   function GoogleOfficeData(cfg) {
     cfg = cfg || {};
-    function call(payload) {
+    function call(payload, opts) {
       if (!cfg.u || !cfg.s) return Promise.reject(makeErr('NO_CONFIG'));
       payload.app = payload.app || APP;
       payload.k = cfg.s;
-      return request(cfg.u, payload);
+      return request(cfg.u, payload, opts);   // v12: + opts (longer wait for photos)
     }
     return {
       name: 'Google storage',
@@ -137,7 +137,14 @@
       // v8: staff notes and photos (read-only here; staff add them in the Office Hub phone app) and Reopen for a completed day
       staff: function (dayId) { return call({ a: 'staff.get', dayId: dayId }); },
       photo: function (photoId) { return call({ a: 'staff.photo.get', photoId: photoId }); },
-      reopen: function (p) { return call({ a: 'day.reopen', dayId: p.dayId, staffName: p.staffName || '', source: 'planner' }); }
+      reopen: function (p) { return call({ a: 'day.reopen', dayId: p.dayId, staffName: p.staffName || '', source: 'planner' }); },
+      // v12 StaffAlerts (District Day script v8): office staff list, live progress, notes/photos from the computer, Complete day
+      staffList: function () { return call({ a: 'staff.list' }); },
+      progress: function (dayId) { return call({ a: 'progress', dayId: dayId }); },
+      note: function (p) { return call({ a: 'staff.note', dayId: p.dayId, meetingId: p.meetingId, meetingTitle: p.meetingTitle || '', text: p.text || '', staffId: p.staffId, staffName: p.staffName || '', byId: p.byId, byName: p.byName || '', source: 'planner' }); },
+      photoAdd: function (p) { return call({ a: 'staff.photo.add', dayId: p.dayId, meetingId: p.meetingId, meetingTitle: p.meetingTitle || '', data: p.data, thumb: p.thumb, w: p.w, h: p.h, byId: p.byId, byName: p.byName || '', source: 'planner' }, { timeout: 90000 }); },
+      photoRemove: function (p) { return call({ a: 'staff.photo.remove', photoId: p.photoId, byId: p.byId, byName: p.byName || '', source: 'planner' }); },
+      complete: function (p) { return call({ a: 'day.complete', dayId: p.dayId, staffId: p.staffId || '', staffName: p.staffName || '', source: 'planner' }); }
     };
   }
 
