@@ -68,6 +68,7 @@
       if (!s) return Promise.reject(err('LOCKED'));
       payload.s = s.s;
     }
+    if (C.VERSION) payload.cv = String(C.VERSION).split('.').slice(0, 2).join('.');   // v23: app version (the office picks the alert look)
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT) : null;
     return fetch(target, {

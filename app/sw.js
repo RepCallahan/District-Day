@@ -1,10 +1,10 @@
 /* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v22';
+var CACHE = 'office-hub-phone-v23b';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=22.0', 'js/config.js?v=22.0', 'js/api.js?v=22.0', 'js/app.js?v=22.0',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=23.1', 'js/config.js?v=23.1', 'js/api.js?v=23.1', 'js/app.js?v=23.1',
   'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
 /* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
@@ -53,7 +53,10 @@ self.addEventListener('push', function (e) {
   var title = String(d.title || 'Office Hub').slice(0, 100);
   var opts = { body: String(d.body || '').slice(0, 240), icon: 'img/icon-192.png', data: { url: String(d.url || '') } };
   if (d.tag) opts.tag = String(d.tag).slice(0, 60);
-  if (d.level === 'urgent') {
+  if (d.level === 'urgent' && /^leave-/.test(String(d.tag || ''))) {
+    // v23 "Time to leave" (District Day): sent as urgent so it is never held, but shown with the regular icon and title (no "URGENT:", no red).
+    opts.requireInteraction = true; opts.vibrate = [300, 120, 300]; opts.renotify = true;
+  } else if (d.level === 'urgent') {
     // Best effort. iPhone web notifications cannot change the sound or vibrate; where supported (Android, desktop) these apply.
     title = 'URGENT: ' + title; opts.icon = 'img/icon-urgent-192.png'; opts.requireInteraction = true;
     opts.vibrate = [500, 150, 500, 150, 500, 150, 500]; opts.renotify = true; if (!opts.tag) opts.tag = 'urgent';

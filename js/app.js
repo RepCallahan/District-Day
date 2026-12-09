@@ -1042,6 +1042,7 @@
     if (sub) sub.textContent = longDate(d.date) + (d.title ? ' · ' + d.title : '') + (d.finalized ? ' · Finalized' : '');
     renderDayPlan();
     renderEditorFinalize();
+    renderWhos(d);   // v12
   }
   function renderMeetings() { renderDayPlan(); }
   function findM(el) { var e = el.closest('.meeting[data-mid]'); return e ? cur().meetings.find(function (m) { return m.id === e.getAttribute('data-mid'); }) : null; }
@@ -1216,6 +1217,7 @@
   function renderItin() {
     ensureItinId();
     renderItinPicker();
+    renderLive(null);   // v12: clear Live progress first (filled again below for a finalized day)
     var d = (itinId && S.days[itinId]) || null, p = viewPlan();
     var actions = $('#itin-actions'), rest = $('#itin-rest'), card = $('#itin-map-card');
     if (!d) {
@@ -1284,7 +1286,8 @@
     }
     if (rest) rest.innerHTML = html;
     renderRouteMap(p);
-    if (d.finalized) fillStaff(d); else { var stx = $('#itin-status'); if (stx) stx.innerHTML = ''; }
+    if (d.finalized) { plannerMe().then(function () { if (itinId === d.id) { var c12 = STAFF[d.id]; if (c12 && c12.data && !npBusy()) renderStaff(d, c12.data); } }); loadRoster(false); fillStaff(d); } else { var stx = $('#itin-status'); if (stx) stx.innerHTML = ''; }
+    renderLive(d);   // v12
   }
   function tlRow(kind, time, title, body, extra, big) {
     return '<div class="tl-row k-' + kind + '"><div class="tl-time">' + h(time) + '</div><div class="tl-dot"></div><div class="tl-main"><div class="tl-title">' + (kind === 'charge' ? '<span class="badge ok">⚡ Charge</span> ' : kind === 'late' ? '<span class="badge bad">Late</span> ' : kind === 'break' ? '<span class="badge">Break</span> ' : '') + h(title).replace('DC fast charge: ', '') + ' ' + (extra || '') + '</div>' + (body ? '<div class="tl-body">' + (big ? body : body.replace(/&(?!amp;)/g, '&amp;')) + '</div>' : '') + '</div></div>';
@@ -1317,6 +1320,7 @@
     s.startLat = st.unresolved ? null : st.lat; s.startLon = st.unresolved ? null : st.lon;
     s.endLat = en.unresolved ? null : en.lat; s.endLon = en.unresolved ? null : en.lon;
     s.startCustom = !LOCS[d.start]; s.endCustom = !LOCS[d.end];
+    var st12 = dayStaff(d); if (st12.length) s.staff = st12.map(function (p) { return { id: p.id, name: p.name }; });   // v12: Who's coming (the DD script reads the live list too)
     return s;
   }
   function summaryOut(d, p) { // compact finalized output the phone app reads (no keys, no tokens)
@@ -1394,7 +1398,7 @@
     var n = +m[2], v = n % 100, o = (v >= 11 && v <= 13) ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
     return h(m[1] + m[2]) + '<sup>' + o + '</sup>' + h(m[3]);
   }
-  function clerkInfo() { var d = viewDay(), o = settings(); return { dateLong: longDate(d.date), dateShort: shortDate(d.date), preparedBy: o.preparedBy, prepared: longDate(ctToday()), seal: window.DDP_SEAL }; }
+  function clerkInfo() { var d = viewDay(), o = settings(); return { dateLong: longDate(d.date), dateShort: shortDate(d.date), preparedBy: o.preparedBy, prepared: longDate(ctToday()), seal: window.DDP_SEAL, staffAlong: staffAlongText(d) }; }   // v12: + staffAlong
   function clerkPdf() { return window.DDPPdf.build(viewDay(), clerkRows(), clerkInfo()); }
   function staffPdf() { return window.DDPPdf.buildStaff(viewDay(), viewPlan(), staffOpts(viewDay(), viewPlan())); }
   function filePack() {
@@ -1443,7 +1447,7 @@
     var info = clerkInfo(), rows = clerkRows(), A6 = window.DDPClerkAssets;
     $('#clerk-sheet').innerHTML = '<div class="cs-header">Around the 35<sup>th</sup> District Day Agenda</div>' +
       (A6 && A6.logo ? '<img class="cs-logo" src="' + A6.logo + '" alt="Around the 35th District Days">' : '') +
-      '<h1 class="cs-title">Representative Calvin Callahan District Day Agenda</h1><div class="cs-date">' + csOrd(info.dateLong) + '</div>' +
+      '<h1 class="cs-title">Representative Calvin Callahan District Day Agenda</h1><div class="cs-date">' + csOrd(info.dateLong) + '</div>' + (info.staffAlong ? '<div class="cs-date cs-along">Staff along: ' + h(info.staffAlong) + '</div>' : '') +   // v12
       (rows.length ? rows.map(function (r) {
         var tr = csTime(r.time) + (r.endTime ? ' \u2013 ' + csTime(r.endTime) : ''), body = h(r.title) + (r.addr ? ' - ' + h(r.addr) : '');
         var bl = r.desc ? String(r.desc).split(/\n+/).filter(Boolean) : [];
@@ -1478,6 +1482,7 @@
     $('#set-fields').innerHTML = SET_FIELDS.map(function (f) { return '<div class="field"><label>' + f[1] + '</label><input type="number" step="any" data-set="' + f[0] + '" value="' + o[f[0]] + '">' + (f[2] ? '<p class="muted small-note" style="margin:0">' + f[2] + '</p>' : '') + '</div>'; }).join('');
     renderPlaces();
     renderScriptSettings();
+    renderLeaveAlert();   // v12
   }
 
   /* ---------- wiring ---------- */
@@ -1781,10 +1786,10 @@
     STAFF[d.id] = { at: Date.now(), data: c && c.data, busy: true };
     backend.staff(d.id).then(function (j) {
       STAFF[d.id] = { at: Date.now(), data: j };
-      if (itinId === d.id) renderStaff(d, j);
+      if (itinId === d.id && !npBusy()) renderStaff(d, j);   // v12: not while a note is being edited
     }, function () { STAFF[d.id] = { at: Date.now(), data: c && c.data }; });
   }
-  function renderStaff(d, j) {
+  function renderStaff11(d, j) {   // v11 read-only panel, kept for reference (v12 renderStaff is in the v12 block)
     var st = $('#itin-status');
     if (st) {
       var cp = j && j.completed;
@@ -1838,13 +1843,284 @@
     var m = (d.meetings || []).concat(d.breaks || [], d.charges || []).filter(function (x) { return x && x.id === id; })[0];
     if (m) { m.geoAddr = ''; locate(m, true); }
   }
+  /* ===================== v12 StaffAlerts (adds only; nothing stored is changed, moved or deleted) =====================
+     - Who's coming (Plan day): optional day.staff = [{id, name}] from the office staff list (District Day script v8 'staff.list',
+       sent there by the Office Hub phone add-on v23), with a red warning when a checked person has approved time off that day.
+     - Settings: Time to leave alert (settings.leaveAlertMin = 5/10/15, default 10). The phone add-on sends the alert.
+     - Itinerary: live progress for a finalized day (read-only 'progress', every 60 s while the page is open and visible),
+       staff notes/photos editable from the computer (anyone adds; own items only, admins any; every change is a new row + a log row
+       in the District Day script), and Complete day (same 'day.complete' as the phone, source planner). */
+  var ROSTER = { at: 0, data: null, busy: false, err: false }, ROSTER_TTL = 5 * 60000;
+  var ME = null, MEP = null;
+  function plannerMe() {   // the Trello member (id = the office staff id used by the Office Hub)
+    if (ME) return Promise.resolve(ME);
+    if (MEP) return MEP;
+    var t = trelloCtx();
+    if (!t || typeof t.member !== 'function') return Promise.resolve(null);
+    MEP = Promise.resolve().then(function () { return t.member('id', 'fullName'); }).then(function (m) {
+      ME = m && m.id ? { id: String(m.id), name: String(m.fullName || '') } : null; MEP = null; return ME;
+    }, function () { MEP = null; return null; });
+    return MEP;
+  }
+  function backendHas(fn) { var b = Store.backend && Store.backend(); return !!(b && typeof b[fn] === 'function'); }
+  function loadRoster(force) {
+    var b = Store.backend && Store.backend();
+    if (!b || typeof b.staffList !== 'function') return;
+    if (ROSTER.busy || (!force && ROSTER.data && Date.now() - ROSTER.at < ROSTER_TTL)) return;
+    ROSTER.busy = true;
+    b.staffList().then(function (j) { ROSTER = { at: Date.now(), data: j, busy: false, err: false }; rosterChanged(); },
+      function () { ROSTER = { at: Date.now(), data: ROSTER.data, busy: false, err: true }; rosterChanged(); });
+  }
+  function rosterChanged() {
+    var d = cur(); if (d && $('#whos-list')) renderWhos(d);
+    var v = S.days[itinId]; if (v && v.finalized && isItinOpen()) { var c = STAFF[v.id]; if (c && c.data && !npBusy()) renderStaff(v, c.data); }
+  }
+  function rosterAdmin(id) { var r = ROSTER.data; return !!(id && r && r.has && (r.staff || []).some(function (p) { return p && p.id === id && p.admin; })); }
+  function dayStaff(d) { return (d && Array.isArray(d.staff)) ? d.staff.filter(function (p) { return p && p.id; }) : []; }
+  function staffAlongText(d) { return dayStaff(d).map(function (p) { return p.name; }).filter(Boolean).join(', '); }
+  var DW3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MO3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayShort3(ds) { var p = ds.split('-').map(Number), x = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)); return DW3[x.getUTCDay()] + ' ' + MO3[x.getUTCMonth()] + ' ' + x.getUTCDate(); }
+  function hm12(t) { var m = /^(\d\d):(\d\d)$/.exec(t || ''); if (!m) return ''; var hh = +m[1]; return (hh % 12 || 12) + ':' + m[2] + ' ' + (hh < 12 ? 'AM' : 'PM'); }
+  function timeOffOn(id, date) {   // approved time off covering that date (from the staff list), or null
+    var r = ROSTER.data; if (!r || !r.has) return null;
+    return (r.off || []).filter(function (o) { return o && o.id === id && o.s <= date && o.e >= date; })[0] || null;
+  }
+  function renderWhos(d) {
+    var box = $('#whos-list'), warn = $('#whos-warn'); if (!box || !d) return;
+    var R = ROSTER.data, picked = dayStaff(d), ids = {};
+    var list = (R && R.has ? (R.staff || []) : []).filter(function (p) { return p && p.id && !p.owner; }).map(function (p) { return { id: p.id, name: p.name }; });
+    list.forEach(function (p) { ids[p.id] = 1; });
+    picked.forEach(function (p) { if (!ids[p.id]) list.push({ id: p.id, name: p.name }); });   // someone checked earlier who left the list: still shown
+    var on = {}; picked.forEach(function (p) { on[p.id] = 1; });
+    var msg = '';
+    if (!list.length) {
+      if (!backendHas('staffList')) msg = 'Connect Google storage in Settings to load the office staff list.';
+      else if (!R && (ROSTER.busy || !ROSTER.at)) msg = 'Loading the office staff list\u2026';
+      else if (ROSTER.err && !R) msg = 'Couldn\u2019t load the office staff list. It will try again in a few minutes.';
+      else msg = 'The office staff list isn\u2019t here yet. The Office Hub sends it within a few minutes.';
+    }
+    box.innerHTML = msg ? '<p class="muted small-note" style="margin:0">' + h(msg) + '</p>' : list.map(function (p) {
+      return '<label class="check"><input type="checkbox" data-whos="' + h(p.id) + '" data-whos-name="' + h(p.name || '') + '"' + (on[p.id] ? ' checked' : '') + '> <span>' + h(p.name || 'Staff member') + '</span></label>';
+    }).join('');
+    if (warn) warn.innerHTML = picked.map(function (p) {
+      var o = timeOffOn(p.id, d.date); if (!o) return '';
+      var hrs = o.m === 'custom' && o.f && o.t ? ' (' + hm12(o.f) + ' \u2013 ' + hm12(o.t) + ')' : (o.et && o.e === d.date ? ' (until ' + hm12(o.et) + ')' : '');
+      return '<p class="red-note">' + h((p.name || 'This person') + ' has time off on ' + dayShort3(d.date) + hrs + '.') + '</p>';
+    }).join('');
+    loadRoster(false);
+  }
+  function saveWhos() {
+    var d = cur(); if (!d) return;
+    d.staff = $$('#whos-list input[data-whos]').filter(function (x) { return x.checked; }).map(function (x) { return { id: x.getAttribute('data-whos'), name: x.getAttribute('data-whos-name') || '' }; });
+    touch(d); renderWhos(d);
+  }
+  /* ---------- Settings: Time to leave alert ---------- */
+  function leaveAlertMin() { var v = Number(((S && S.settings) || {}).leaveAlertMin); return v === 5 || v === 10 || v === 15 ? v : 10; }
+  function renderLeaveAlert() {
+    var box = $('#leave-opts'); if (!box) return;
+    var cur10 = leaveAlertMin();
+    box.innerHTML = [5, 10, 15].map(function (n) {
+      return '<label' + (n === cur10 ? ' class="is-on"' : '') + '><input type="radio" name="leave-alert" value="' + n + '"' + (n === cur10 ? ' checked' : '') + '> <span>' + n + ' minutes before</span>' + (n === 10 ? ' <span class="sa-def">Default</span>' : '') + '</label>';
+    }).join('');
+  }
+  document.addEventListener('change', function (e) {
+    var t = e.target; if (!t) return;
+    if (t.getAttribute && t.getAttribute('data-whos') != null) saveWhos();
+    else if (t.name === 'leave-alert') { S.settings.leaveAlertMin = Number(t.value) || 10; slSaveOnly(); renderLeaveAlert(); toast('Time to leave alert: ' + leaveAlertMin() + ' minutes before.'); }
+  });
+  /* ---------- Itinerary: live progress (read-only) ---------- */
+  var LIVE = {}, LIVE_MS = 60000, liveTimer = null;
+  function liveWhen(iso) { var t = Date.parse(iso || ''); return isFinite(t) ? new Date(t).toLocaleTimeString('en-US', { timeZone: 'America/Chicago', hour: 'numeric', minute: '2-digit' }) : ''; }
+  function liveMeetings(d) {   // planner order; key m<n> = the n-th meeting of the FINALIZED day (same numbering as the phone check-in)
+    var p = viewPlan(), tl = ((p && p.timeline) || []).filter(function (t) { return t.type === 'meeting'; });
+    var fin = ((d.finalized && d.finalized.summary && d.finalized.summary.items) || []).filter(function (x) { return x && x.k === 'meeting'; }), byId = {};
+    fin.forEach(function (x, i) { if (x.id) byId[x.id] = 'm' + (i + 1); });
+    return tl.map(function (t, i) { var id = t.meeting && t.meeting.id; return { key: (id && byId[id]) || 'm' + (i + 1), id: id, title: (t.meeting && t.meeting.title) || 'Meeting', by: t.arriveBy }; });
+  }
+  function renderLive(d) {
+    var box = $('#itin-live'); if (!box) return;
+    if (!d || !d.finalized || !backendHas('progress')) { box.innerHTML = ''; return; }
+    var c = LIVE[d.id];
+    drawLive(d, c);
+    if (!c || (!c.busy && Date.now() - c.at >= LIVE_MS - 2000)) loadLive(d);
+    scheduleLive();
+  }
+  function loadLive(d) {
+    var b = Store.backend(), c = LIVE[d.id] || {};
+    LIVE[d.id] = { at: Date.now(), data: c.data, got: c.got, busy: true };
+    b.progress(d.id).then(function (j) {
+      LIVE[d.id] = { at: Date.now(), data: j, got: Date.now() };
+      if (itinId === d.id && isItinOpen()) drawLive(d, LIVE[d.id]);
+    }, function () { LIVE[d.id] = { at: Date.now(), data: c.data, got: c.got, err: true }; if (itinId === d.id && isItinOpen()) drawLive(d, LIVE[d.id]); });
+  }
+  function scheduleLive() { clearTimeout(liveTimer); liveTimer = setTimeout(liveTick, LIVE_MS); }
+  function liveTick() {
+    var d = S.days[itinId];
+    if (!document.hidden && isItinOpen() && d && d.finalized && d.date === ctToday() && backendHas('progress')) { loadLive(d); if (!npBusy()) fillStaff(d); }   // only today's day changes; others load when opened. Staff notes/photos refresh too (not while editing)
+    scheduleLive();
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { var d = S.days[itinId]; if (d && d.finalized && isItinOpen() && d.date === ctToday() && backendHas('progress')) { var c = LIVE[d.id]; if (!c || Date.now() - c.at > 20000) loadLive(d); } } });
+  function drawLive(d, c) {
+    var box = $('#itin-live'); if (!box) return;
+    var j = c && c.data, arr = {};
+    ((j && j.arrivals) || []).forEach(function (a) { if (a && a.key && !arr[a.key]) arr[a.key] = a; });
+    var ms = liveMeetings(d), rows = $$('#itin-rest .tl-row.k-meet, #itin-rest .tl-row.k-late'), done = 0, next = null;
+    rows.forEach(function (r) { $$('.lp-arr, .lp-next', r).forEach(function (x) { x.remove(); }); });
+    ms.forEach(function (m, i) {
+      var a = arr[m.key], r = rows[i];
+      if (a) {
+        done++;
+        if (r) { var main = $('.tl-main', r), el = document.createElement('span'); el.className = 'lp-arr'; el.innerHTML = '<span class="lp-check">&#10003;</span>Arrived ' + h(liveWhen(a.at)) + (a.by ? ' &middot; ' + h(a.by) : ''); var np = $('.np-panel', main); if (np && np.parentNode) np.parentNode.insertBefore(el, np); else main.appendChild(el); }
+      } else if (!next) {
+        next = m;
+        if (r) { var tt = $('.tl-title', r); if (tt) { var b = document.createElement('span'); b.className = 'lp-next'; b.textContent = 'Next stop'; tt.appendChild(b); } }
+      }
+    });
+    var total = ms.length, comp = j && j.completed;
+    var line = '<b>' + done + ' of ' + total + ' stop' + (total === 1 ? '' : 's') + '</b>' + (comp ? ' &nbsp;&middot;&nbsp; Day completed' : next ? ' &nbsp;&middot;&nbsp; Next: <b>' + h(next.title) + '</b> (arrive by ' + h(E.fmtT(next.by)) + ')' : ' &nbsp;&middot;&nbsp; All stops checked in');
+    var upd = c && c.got ? 'Last updated ' + liveWhen(new Date(c.got).toISOString()) + ' CT' : (c && c.err ? 'Couldn\u2019t check yet' : 'Checking\u2026');
+    if (c && c.err && c.got) upd += ' \u00b7 couldn\u2019t refresh';
+    box.innerHTML = '<div class="card lp-card" id="lp-card"><div class="lp-main"><div class="lp-title">Live progress</div><div class="lp-line">' + line + '</div></div>' +
+      '<div class="lp-side"><span class="lp-ro">Read-only</span><br>' + h(upd) + '<br>' + (d.date === ctToday() ? 'Refreshes every minute' : 'Check-ins from the Office Hub phone app') + '</div></div>';
+    var pk = $('#itin-picker'), note = pk && $('.lp-chipnote', pk);
+    if (pk) { if (!note) { note = document.createElement('div'); note.className = 'lp-chipnote'; pk.appendChild(note); } note.innerHTML = 'Live: <b style="color:var(--navy)">' + done + ' of ' + total + ' stops</b> checked in for the selected day.'; }
+  }
+  /* ---------- Itinerary: staff notes & photos from the computer + Complete day ---------- */
+  var NPE = null, NPR = null, NPA = null, NPB = 0;   // editing note, photo being removed, meeting getting a photo, busy count
+  function npBusy() { return !!NPE || !!NPR || NPB > 0; }
+  function npCanWrite() { return backendHas('note') && backendHas('photoAdd') && backendHas('photoRemove'); }
+  function npErrText(e, what) {
+    var c = (e && e.code) || 'error';
+    if (c === 'NOT_YOURS') return 'Only the person who added it, or an admin, can change ' + what + '.';
+    if (c === 'DAY_COMPLETED') return 'This day is completed. Reopen it first.';
+    if (c === 'NO_PERSON') return 'Open the planner in Trello to add or change notes and photos.';
+    if (c === 'TOO_BIG') return 'That photo is too large.';
+    return 'Couldn\u2019t save ' + what + ' (' + c + ').';
+  }
+  function renderStaff(d, j) {   // v12: v11's read-only panel plus editing from the computer (same look)
+    var st = $('#itin-status'), me = ME, lock = !!(j && j.completed), edit = !!(j && !lock && me && me.id && npCanWrite()), admin = !!(me && rosterAdmin(me.id));
+    if (st) {
+      var cp = j && j.completed;
+      st.innerHTML = cp ? '<div class="np-status"><span class="badge ok">Completed</span> <span class="signed-note" style="margin:0">Completed by ' + h(cp.by || 'staff') + (cp.at ? ' \u00b7 ' + h(npWhen(cp.at)) : '') + '. Notes and photos are locked.</span> <button class="ghost" id="btn-reopen">Reopen day</button></div>'
+        : (j && backendHas('complete') ? '<div class="np-status"><button type="button" class="primary" id="btn-complete">Complete day</button><span class="signed-note" style="margin:0;background:none;color:var(--muted);padding:0">Marks the day completed, locks notes and photos, and hides the day on staff phones. An admin can reopen it.</span></div>' : '');
+    }
+    var mids = {}; $$('.np-panel[data-np-mid]').forEach(function (el) { var x = el.getAttribute('data-np-mid'); if (x) mids[x] = 1; });
+    $$('.np-panel[data-np-mid]').forEach(function (el) {
+      if (!j) { el.hidden = true; return; }
+      var mid = el.getAttribute('data-np-mid'), rawTitle = el.getAttribute('data-np-title') || '', title = npNorm(rawTitle);
+      var hit = function (x) { return (!!mid && x.meetingId === mid) || (!mids[x.meetingId] && !!title && npNorm(x.meetingTitle) === title); };   // by id; older notes by title
+      var notes = (j.notes || []).filter(hit).sort(function (a, b) { return String(a.savedAt) < String(b.savedAt) ? -1 : 1; });
+      var photos = (j.photos || []).filter(hit).sort(function (a, b) { return String(a.addedAt) < String(b.addedAt) ? -1 : 1; });
+      var head = '<div class="np-panel-head"><span class="np-h">Staff notes &amp; photos</span><span class="np-meta">' + (notes.length + photos.length ? notes.length + ' note' + (notes.length === 1 ? '' : 's') + ' \u00b7 ' + photos.length + ' photo' + (photos.length === 1 ? '' : 's') : '') + (j.completed ? ' <span class="badge ok">Locked</span>' : '') + '</span></div>';
+      var body = '';
+      var rm = NPR && NPR.dayId === d.id && photos.filter(function (p) { return p.photoId === NPR.photoId; })[0];
+      if (rm && edit) body += '<div class="np-confirm" role="alertdialog" aria-label="Remove photo"><div class="np-confirm-row">' + (rm.thumb ? '<img src="data:image/jpeg;base64,' + h(rm.thumb) + '" alt="">' : '') + '<div><b>Remove this photo?</b><span>It will be removed from this meeting for everyone. The photo is kept in Drive (Staff photos \u203a Removed), and the removal is logged.</span></div></div>' +
+        '<div class="np-confirm-acts"><button type="button" class="ghost sm-btn" data-np12="rm-no">Cancel</button><button type="button" class="ghost sm-btn sa-warn-btn" data-np12="rm-yes"' + (NPB ? ' disabled' : '') + '>Remove photo</button></div></div>';
+      body += notes.map(function (n) {
+        var canEdit = edit && (n.staffId === me.id || admin), editing = edit && NPE && NPE.dayId === d.id && NPE.mid === n.meetingId && NPE.owner === n.staffId && !NPE.isNew;
+        var edited = n.editedBy && n.editedById && n.editedById !== n.staffId ? '<div class="sa-edited">Edited from the computer by ' + h(n.editedBy) + ' \u00b7 ' + h(npWhen(n.savedAt)) + '</div>' : '';
+        return '<div class="np-other-note"><div class="np-other-head"><b>' + h(n.staffName || n.name || 'Staff') + '</b><span>' + h(npWhen(n.savedAt)) + (canEdit && !editing ? '<button type="button" class="sa-edit" data-np12="edit" data-mid="' + h(n.meetingId) + '" data-owner="' + h(n.staffId) + '">Edit</button>' : '') + '</span></div>' +
+          (editing ? npEditorHtml() : '<div class="np-other-text">' + h(n.text) + '</div>') + edited + '</div>';
+      }).join('');
+      if (edit && NPE && NPE.isNew && NPE.dayId === d.id && NPE.mid === mid) body += '<div class="np-other-note"><div class="np-other-head"><b>' + h(me.name || 'You') + '</b><span>New note</span></div>' + npEditorHtml() + '</div>';
+      if (photos.length) body += '<div class="np-thumbs">' + photos.map(function (p) {
+        var cap = (p.staffName || p.name || 'Staff') + ' \u00b7 ' + npWhen(p.addedAt), canRm = edit && (p.staffId === me.id || admin);
+        return '<div class="sa-thumbwrap"><button type="button" class="np-thumb" data-np-photo="' + h(p.photoId) + '" data-np-cap="' + h(cap) + '" title="' + h(cap) + '">' + (p.thumb ? '<img src="data:image/jpeg;base64,' + h(p.thumb) + '" alt="Staff photo">' : '<span class="np-none">Photo</span>') + '<span class="np-by">' + h(cap) + '</span></button>' +
+          (canRm ? '<button type="button" class="sa-remove" data-np12="rm" data-photo="' + h(p.photoId) + '">Remove</button>' : '') + '</div>';
+      }).join('') + '</div>';
+      if (!notes.length && !photos.length && !(NPE && NPE.isNew && NPE.mid === mid)) body += '<div class="np-none">No staff notes or photos yet.' + (edit ? '' : ' Staff add them in the Office Hub phone app.') + '</div>';
+      if (edit) body += '<div class="sa-note-acts"><button type="button" class="ghost sm-btn" data-np12="add-note" data-mid="' + h(mid) + '" data-title="' + h(rawTitle) + '"' + (NPE ? ' disabled' : '') + '>+ Add note</button><button type="button" class="ghost sm-btn" data-np12="add-photo" data-mid="' + h(mid) + '" data-title="' + h(rawTitle) + '"' + (NPB ? ' disabled' : '') + '>' + (NPB && NPA && NPA.mid === mid ? 'Adding photo\u2026' : 'Add photo') + '</button></div>';
+      else if (!lock && npCanWrite() && !me) body += '<p class="sa-own">Open the planner in Trello to add or change notes and photos.</p>';
+      el.innerHTML = head + body; el.hidden = false;
+    });
+    var ta = $('.np-panel .sa-ta'); if (ta && NPE && NPE.focus) { NPE.focus = false; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+  }
+  function npEditorHtml() {
+    return '<textarea class="sa-ta" data-np12-text maxlength="20000" aria-label="Note">' + h(NPE.text || '') + '</textarea><div class="sa-edit-acts"><button type="button" class="ghost sm-btn" data-np12="cancel">Cancel</button><button type="button" class="primary sm-btn" data-np12="save"' + (NPB ? ' disabled' : '') + '>Save note</button></div>';
+  }
+  function npData(d) { var c = STAFF[d.id]; return c && c.data; }
+  function npRerender(d) { var j = npData(d); if (j) renderStaff(d, j); }
+  document.addEventListener('input', function (e) { if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-np12-text') && NPE) NPE.text = e.target.value; });
+  document.addEventListener('click', function (e) {
+    var t = e.target && e.target.closest && e.target.closest('[data-np12], #btn-complete'); if (!t) return;
+    var d = S.days[itinId]; if (!d) return;
+    if (t.id === 'btn-complete') { completeDay(); return; }
+    var act = t.getAttribute('data-np12'), j = npData(d), me = ME, b = Store.backend();
+    if (act === 'edit') {
+      var n = ((j && j.notes) || []).filter(function (x) { return x.meetingId === t.getAttribute('data-mid') && x.staffId === t.getAttribute('data-owner'); })[0];
+      if (n) { NPE = { dayId: d.id, mid: n.meetingId, title: n.meetingTitle || '', owner: n.staffId, ownerName: n.staffName || '', text: n.text || '', focus: true }; npRerender(d); }
+    } else if (act === 'add-note') {
+      if (!me) return;
+      var mid = t.getAttribute('data-mid'), mine = ((j && j.notes) || []).filter(function (x) { return x.meetingId === mid && x.staffId === me.id; })[0];
+      NPE = mine ? { dayId: d.id, mid: mid, title: t.getAttribute('data-title') || '', owner: me.id, ownerName: me.name, text: mine.text || '', focus: true }
+        : { dayId: d.id, mid: mid, title: t.getAttribute('data-title') || '', owner: me.id, ownerName: me.name, text: '', isNew: true, focus: true };
+      npRerender(d);
+    } else if (act === 'cancel') { NPE = null; npRerender(d); }
+    else if (act === 'save') {
+      if (!NPE || !me || NPB) return;
+      var ta = $('.np-panel .sa-ta'), x = NPE; if (ta) x.text = ta.value;
+      NPB++; npRerender(d);
+      b.note({ dayId: d.id, meetingId: x.mid, meetingTitle: x.title, text: x.text, staffId: x.owner, staffName: x.ownerName, byId: me.id, byName: me.name }).then(function () {
+        NPB--; NPE = null; toast('Note saved.'); fillStaff(d, true);
+      }, function (er) { NPB--; npRerender(d); toast(npErrText(er, 'this note')); });
+    } else if (act === 'add-photo') {
+      if (!me || NPB) return;
+      NPA = { dayId: d.id, mid: t.getAttribute('data-mid'), title: t.getAttribute('data-title') || '' };
+      var inp = $('#np12-file'); if (!inp) { inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'np12-file'; inp.hidden = true; document.body.appendChild(inp); inp.addEventListener('change', function () { var f = inp.files; if (f && f.length) npAddPhotos(f); inp.value = ''; }); }
+      inp.click();
+    } else if (act === 'rm') { NPR = { dayId: d.id, photoId: t.getAttribute('data-photo') }; npRerender(d); var cf = $('.np-confirm'); if (cf && cf.scrollIntoView) cf.scrollIntoView({ block: 'nearest' }); }
+    else if (act === 'rm-no') { NPR = null; npRerender(d); }
+    else if (act === 'rm-yes') {
+      if (!NPR || !me || NPB) return;
+      var pid = NPR.photoId; NPB++; npRerender(d);
+      b.photoRemove({ photoId: pid, byId: me.id, byName: me.name }).then(function () { NPB--; NPR = null; toast('Photo removed. It is kept in Drive (Staff photos \u203a Removed).'); fillStaff(d, true); },
+        function (er) { NPB--; NPR = null; npRerender(d); toast(npErrText(er, 'this photo')); });
+    }
+  });
+  function npResize(file, max, q) {   // same as the phone app: JPEG, longest side max px
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * sc)); c.height = Math.max(1, Math.round(img.naturalHeight * sc));
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        var du = c.toDataURL('image/jpeg', q); res({ data: du.slice(du.indexOf(',') + 1), w: c.width, h: c.height });
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('img')); };
+      img.src = url;
+    });
+  }
+  function npAddPhotos(files) {
+    var a = NPA, d = a && S.days[a.dayId], me = ME, b = Store.backend(); if (!a || !d || !me) return;
+    Array.prototype.slice.call(files || [], 0, 6).reduce(function (p, f) {
+      return p.then(function () {
+        NPB++; npRerender(d);
+        return Promise.all([npResize(f, 1600, 0.82), npResize(f, 360, 0.7)]).then(function (r) {
+          return b.photoAdd({ dayId: d.id, meetingId: a.mid, meetingTitle: a.title, data: r[0].data, thumb: r[1].data, w: r[0].w, h: r[0].h, byId: me.id, byName: me.name });
+        }).then(function () { NPB--; toast('Photo added.'); fillStaff(d, true); }, function (er) { NPB--; npRerender(d); toast(npErrText(er, 'the photo')); });
+      });
+    }, Promise.resolve());
+  }
+  function confirmBox(title, msg, yesLabel, yes, yesClass) {   // v12: like confirmDlg, with its own title and button style
+    var o = document.createElement('div'); o.className = 'overlay'; o.innerHTML = '<div class="dialog small" role="dialog"><h2>' + h(title) + '</h2><p class="muted">' + h(msg) + '</p><div class="dialog-actions"><button class="ghost" data-x="no">Cancel</button><button class="' + (yesClass || 'primary') + '" data-x="yes">' + h(yesLabel) + '</button></div></div>';
+    o.addEventListener('click', function (e) { var x = e.target.getAttribute && e.target.getAttribute('data-x'); if (x === 'yes') yes(); if (x || e.target === o) o.remove(); }); document.body.appendChild(o);
+  }
+  function completeDay() {
+    var d = S.days[itinId], b = Store.backend && Store.backend(); if (!d || !b || !b.complete) return;
+    confirmBox('Complete this day?', 'Notes and photos will be locked for everyone, and the day leaves the phone list. Nothing is deleted. An admin can reopen it.', 'Complete day', function () {
+      Promise.all([plannerMe(), plannerUserName()]).then(function (w) {
+        return b.complete({ dayId: d.id, staffId: (w[0] && w[0].id) || '', staffName: (w[0] && w[0].name) || w[1] });
+      }).then(function () { NPE = null; NPR = null; toast('Day completed. Notes and photos are locked, and the day is off staff phones.'); fillStaff(d, true); delete LIVE[d.id]; renderLive(d); },
+        function (e) { toast('Couldn\u2019t complete the day (' + ((e && e.code) || 'error') + ').'); });
+    });
+  }
   function exposeApi() {
     window.DDP = {
       state: function () { return S; }, plan: function () { return plan; }, sampleDay: sampleDay, show: show, recalc: recalc,
       ready: function () { return !!plan && !plan.pending; }, makeIcs: makeIcs, clerkPdf: clerkPdf, staffPdf: staffPdf,
       clerkRows: clerkRows, filePack: filePack, finalize: finalize, cur: cur, LOCS: LOCS, vehLabel: vehLabel,
       staffOpts: function () { return staffOpts(viewDay(), viewPlan()); }, icsEvents: function () { return icsEvents(viewDay(), viewPlan()); }, summaryOut: function () { return summaryOut(viewDay(), viewPlan()); },
-      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v11-PdfOnClick', savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
+      locOf: locOf, dayItems: dayItems, moveItem: moveItem, addItem: addItem, collapsed: function () { return collapsed; }, version: 'v12-StaffAlerts', staffAlong: function () { return staffAlongText(viewDay()); }, roster: function () { return ROSTER; }, loadRoster: loadRoster, live: function () { return LIVE; }, liveTick: liveTick, me: function () { return ME; }, leaveAlertMin: leaveAlertMin, savedList: function (kind) { return slList(kind); }, staffCache: function () { return STAFF; }, fillStaff: function () { var d = S.days[itinId]; if (d) fillStaff(d, true); }, geocode: geocode, isApprox: isApprox,
       connectScript: connectScript, refreshFromGoogle: refreshFromGoogle, isMidEdit: isMidEdit,
       setRefreshMs: function (ms) { REFRESH_MS = ms; startAutoRefresh(); },
       itinId: function () { return itinId; }, selectItinDay: selectItinDay,

@@ -667,7 +667,7 @@
     html += heroHtml(d, M);
     var arrived = M.meetings.filter(function (x) { return x.arrived; }).length;
     html += '<div class="stats"><div class="stat"><b>' + arrived + '/' + M.meetings.length + '</b><span>Arrived</span></div><div class="stat"><b>' + esc(fT(d.leaveAt)) + '</b><span>Leave</span></div><div class="stat"><b>' + esc(fT(d.arriveEnd)) + '</b><span>' + (M.end.label === 'Home' ? 'Home by' : 'Back by') + '</span></div></div>';
-    if (d.date === t) html += '<div class="card drive-bar"><div class="row-main"><div class="row-title">Drive mode</div><div class="row-sub" id="drive-sub">' + esc(driveSub()) + '</div></div><label class="switch"><input type="checkbox" id="drive-sw"' + (S.drive ? ' checked' : '') + ' aria-label="Drive mode"><span></span></label></div>';
+    if (d.date === t) html += '<div class="card drive-bar"><div class="row-main"><div class="row-title">District Day mode</div><div class="row-sub" id="drive-sub">' + esc(driveSub()) + '</div></div><label class="switch"><input type="checkbox" id="drive-sw"' + (S.drive ? ' checked' : '') + ' aria-label="District Day mode"><span></span></label></div>';
     html += '<div class="card map-card"><div class="map" id="day-map" role="img" aria-label="Route map"></div><div class="map-foot"><span id="map-note">' + esc(M.meetings.length + ' meeting' + (M.meetings.length === 1 ? '' : 's') + (d.vehicle === 'tesla' ? ' · Tesla' : ' · Gas car')) + '</span><span>Map: OpenFreeMap</span></div></div>';
     // v19: no separate Chargers card; the planner's charger details were planned for suggested chargers. Charging stops entered in the planner show in the schedule and on the map as entered.
     html += timelineHtml(d, M);
@@ -765,7 +765,7 @@
     else meMarker.setLatLng(ll);
   }
 
-  /* ---------- check-in + drive mode ---------- */
+  /* ---------- check-in + District Day mode (v23: was "Drive mode"; same behavior) ---------- */
   function currentDay() { var b = ((S.feed && S.feed.days) || []).filter(function (d) { return d.id === S.sel; })[0]; return b ? Object.assign({}, b, S.days[S.sel] || {}) : null; }
   function arrive(key, auto) {
     var d = currentDay(); if (!d) return;
@@ -1998,10 +1998,12 @@
     var g = S.go; if (!g || $('#scr-main').hidden) return;
     S.go = ''; S.goAt = Date.now(); if (g === 'hub' || g === 'off' || g === 'day' || g === 'cal') { closeSheet(); setTab(g); }
   }
+  /* v23b: separate admin setting (office): days admin phones stay unlocked (0 = Every time, the v22 rules). Staff text is exactly v22. */
+  function adminUnlockDays() { var v = Math.round(Number(((S.v5 || A.ls('v5') || {}).adminDays) || 0)); return v >= 1 && v <= 90 ? v : 0; }
   function openSettings() {
     var me = S.me || A.ls('me') || {};
     var h = '<div class="card"><div class="kv"><span>Signed in as</span><b>' + esc(me.name || '') + '</b></div><div class="kv"><span>This phone</span><b>' + esc(me.label || 'Phone') + '</b></div>' +
-      '<div class="kv"><span>Unlock</span><b>' + esc(me.admin ? 'Face ID or PIN each time you open the app' : 'Stays unlocked ' + ((S.v5 || A.ls('v5') || {}).staffDays || 30) + ' days on this phone') + '</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
+      '<div class="kv"><span>Unlock</span><b>' + esc(me.admin && adminUnlockDays() ? 'Stays unlocked ' + adminUnlockDays() + (adminUnlockDays() === 1 ? ' day' : ' days') + ' on this phone' : me.admin ? 'Face ID or PIN each time you open the app' : 'Stays unlocked ' + ((S.v5 || A.ls('v5') || {}).staffDays || 30) + ' days on this phone') + '</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Notifications</h2></div><div id="push-body"><p class="push-note">Checking…</p></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Face ID</h2></div><div id="fid-body"><p class="push-note">Checking…</p></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Calendar</h2></div><div id="cal-body">' + calBody((S.to || {}).cal) + '</div></div>';   // v9
