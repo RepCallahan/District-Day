@@ -277,7 +277,7 @@
     S.st = null;
     (fastPay ? fastUnlock(fastPay) : refresh(true)).then(function () { S.loadedOnce = true; loader(false); });   // v8: Face ID answer and the office data in one trip
     flushArrivals();
-    applyGo(); setTimeout(pushSync, 4000); outboxCheck();
+    applyGo(); setTimeout(pushSync, 4000); setTimeout(function () { pushRefresh('open'); }, 6000); outboxCheck();   // v23c
   }
   /* v21 */
   function typingOrBusy() {
@@ -1982,6 +1982,53 @@
     if (PUSH.busy) return; PUSH.busy = true; PUSH.note = ''; pushRender();
     A.call({ a: 'push.test' }).then(function () { PUSH.note = 'Test sent. It should arrive in a few seconds.'; }, function (e) { PUSH.note = msg(e); }).then(function () { PUSH.busy = false; pushRender(); });
   }
+  /* v23c PushRefresh: Apple can hold or drop a Home Screen web push subscription without telling the app. Every few hours, when the
+     app opens or comes back to the front, quietly swap this phone's browser subscription for a fresh one (same VAPID key) and register
+     it with the office the same way "Turn on notifications" does. Only when this phone already has notifications on and permission is
+     already granted: never a permission prompt, never any message on screen. On any error the old subscription is put back if possible. */
+  var PUSH_REFRESH_MS = 6 * 3600e3;
+  var pushRefreshBusy = false;
+  function pushRefresh(why) {
+    try {
+      var st = A.ls('push');
+      if (pushRefreshBusy || !st || !st.on || !pushSupport().ok || !A.getSession() || S.offline) return;
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;          // never ask
+      var last = Number(A.ls('push.refreshAt') || 0);
+      if (last && Date.now() - last < PUSH_REFRESH_MS) return;
+      pushRefreshBusy = true;
+      A.ls('push.refreshAt', Date.now());                                                       // one try per few hours, even if it fails
+      var reg = null, keyB64 = '', oldJson = null;
+      navigator.serviceWorker.ready.then(function (r) {
+        reg = r;
+        return reg.pushManager.getSubscription();
+      }).then(function (ex) {
+        if (!ex) return null;                                                                    // nothing to refresh (pushSync handles a lost phone)
+        oldJson = ex.toJSON();
+        return (PUSH.info && PUSH.info.url ? Promise.resolve(PUSH.info) : A.call({ a: 'push.info' }).then(function (j) { if (j && j.ok) PUSH.info = j; return PUSH.info; }))
+          .then(function () { return pushGetKey(); })                                                  // key first: nothing is removed before the key is known
+          .then(function (key) {
+          keyB64 = key;
+          return ex.unsubscribe();
+        }).then(function () {
+          return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(keyB64) });
+        }).then(function (sub) {
+          return A.call({ a: 'push.subscribe', sub: sub.toJSON() }).then(function () {            // same call as "Turn on notifications": Worker replaces this device's entry
+            A.ls('push', { on: true, at: Date.now() }); if (PUSH.info) { PUSH.info.on = true; PUSH.info.lost = false; }
+          }, function (e) {
+            // office did not save the new one: go back to the old subscription and register that again
+            return sub.unsubscribe().catch(function () {}).then(function () {
+              return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(keyB64) });
+            }).then(function (back) { return A.call({ a: 'push.subscribe', sub: back.toJSON() }); }).catch(function () {});
+          });
+        }, function () {
+          // new subscription failed: put the old one back (same key) and keep the office copy as it was
+          return reg.pushManager.getSubscription().then(function (cur) { return cur || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: pushKeyBytes(keyB64) }); })
+            .then(function (back) { if (oldJson && back.endpoint !== oldJson.endpoint) return A.call({ a: 'push.subscribe', sub: back.toJSON() }); })
+            .catch(function () {});
+        });
+      }).catch(function () {}).then(function () { pushRefreshBusy = false; });
+    } catch (e) { pushRefreshBusy = false; }
+  }
   // Phones sometimes change their notification address; quietly re-register every few days.
   function pushSync() {                                         // v6: every time the app opens, silently, no prompts
     var st = A.ls('push');
@@ -2431,6 +2478,7 @@
     /* v21: every time the app comes back to the front -> Overview, however short the time away (quick switch, unlock).
        Exceptions: a push link (#go=) opens its own page; while a sheet or document is open or a field is being typed in, stay put and go to Overview the next time the app comes to the front once that is done. */
     S.hiddenAt = 0;
+    pushRefresh('visible');                                      // v23c: quiet push subscription refresh (at most once every few hours; also while locked)
     if ($('#scr-main').hidden) return;                            // locked: the unlock (enterMain) opens on Overview
     overviewOnReturn();
     markRead();
