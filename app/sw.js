@@ -1,10 +1,10 @@
 /* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v23c';
+var CACHE = 'office-hub-phone-v24';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=23.2', 'js/config.js?v=23.2', 'js/api.js?v=23.2', 'js/app.js?v=23.2',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=24.0', 'js/config.js?v=24.0', 'js/api.js?v=24.0', 'js/app.js?v=24.0',
   'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
 /* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
@@ -22,7 +22,7 @@ function trim(cache) {
 self.addEventListener('fetch', function (e) {
   var req = e.request; if (req.method !== 'GET') return;
   var u = new URL(req.url);
-  if (/script\.google(usercontent)?\.com$/.test(u.hostname) || /project-osrm\.org$/.test(u.hostname)) return;
+  if (/script\.google(usercontent)?\.com$/.test(u.hostname) || /project-osrm\.org$/.test(u.hostname) || /\.workers\.dev$/.test(u.hostname)) return;   // v24: office data on Cloudflare is never cached either
   if (u.hostname === 'tiles.openfreemap.org') {
     e.respondWith(caches.open(TILES).then(function (c) {
       return c.match(req).then(function (hit) {
