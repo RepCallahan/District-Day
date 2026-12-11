@@ -22,7 +22,7 @@ function trim(cache) {
 self.addEventListener('fetch', function (e) {
   var req = e.request; if (req.method !== 'GET') return;
   var u = new URL(req.url);
-  if (/script\.google(usercontent)?\.com$/.test(u.hostname) || /project-osrm\.org$/.test(u.hostname) || /\.workers\.dev$/.test(u.hostname)) return;   // v24: office data on Cloudflare is never cached either
+  if (/project-osrm\.org$/.test(u.hostname) || /\.workers\.dev$/.test(u.hostname)) return;   // v24: office data on Cloudflare is never cached either
   if (u.hostname === 'tiles.openfreemap.org') {
     e.respondWith(caches.open(TILES).then(function (c) {
       return c.match(req).then(function (hit) {

@@ -1,6 +1,6 @@
 {
   "name": "District Day Planner",
-  "description": "Plan a day of district meetings and travel for Rep. Callahan, AD35. Saves drafts to a dedicated Google Apps Script project and finalizes a clerk PDF, staff itinerary PDF, and calendar file.",
+  "description": "Plan a day of district meetings and travel for Rep. Callahan, AD35. Saves drafts to the Callahan Office server and finalizes a clerk PDF, staff itinerary PDF, and calendar file.",
   "author": "Callahan Office",
   "shortName": "District Day",
   "capabilities": ["board-buttons", "show-settings"],
