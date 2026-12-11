@@ -1519,7 +1519,7 @@
       '<div class="f"><label for="sg-name">Printed name</label><input id="sg-name" type="text" maxlength="60" autocomplete="name" value="' + esc(printed) + '"></div>' +
       '<div class="f"><span class="lab">Sign with your finger</span><div class="sig-pad"><canvas id="sg-pad" aria-label="Signature pad"></canvas><span class="sig-x" aria-hidden="true">✕</span><span class="sig-line" aria-hidden="true"></span><span class="sig-hint" id="sg-hint">Sign here</span></div>' +
       '<div class="sig-actions"><button type="button" class="btn small" id="sg-clear">Clear</button></div></div>' +
-      '<p class="muted" style="margin:0;font-size:12.5px">Your signature, printed name, date and time are saved with this version of the document, and a locked PDF copy is kept by the office. You will be asked to sign again only if the office changes the document.</p>' +
+      '<p class="muted" style="margin:0;font-size:12.5px">Your signature, printed name, date and time are saved with this version of the document, and a signed copy is kept by the office. You will be asked to sign again only if the office changes the document.</p>' +
       '<p class="form-error" id="sg-err" role="alert"></p><button type="button" class="btn primary block" id="sg-go"' + (S.offline ? ' disabled' : '') + '>Submit signature</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
     var pad = sigPad($('#sg-pad'));
     $('#sg-pad').addEventListener('sigchange', function () { $('#sg-hint').hidden = !pad.empty(); });
@@ -1542,13 +1542,13 @@
     toast('Opening your signed copy…');
     A.call({ a: 'doc.file', docId: docId, v: v, kind: 'pdf' }, { timeout: 45000 }).then(function (j) {
       var bin = atob(j.b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      var blob = new Blob([arr], { type: 'application/pdf' }), url = URL.createObjectURL(blob);
+      var blob = new Blob([arr], { type: j.type === 'text/html' ? 'text/html' : 'application/pdf' }), url = URL.createObjectURL(blob);   // v27: a signed record page (Cloudflare signing) is text/html
       openDoc('Signed: ' + title, '', url);
       var drive = $('#doc-drive');
       drive.textContent = 'Save or share'; drive.removeAttribute('href');
       drive.onclick = function (ev) {
         ev.preventDefault();
-        try { var f = new File([blob], j.name || 'Signed copy.pdf', { type: 'application/pdf' }); if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: title }).catch(function () {}); return; } } catch (e) {}
+        try { var f = new File([blob], j.name || (blob.type === 'text/html' ? 'Signed record.html' : 'Signed copy.pdf'), { type: blob.type }); if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: title }).catch(function () {}); return; } } catch (e) {}
         window.open(url, '_blank');
       };
     }, function (e) { toast(msg(e), true); });

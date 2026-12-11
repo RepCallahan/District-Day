@@ -25,7 +25,7 @@
      live = everything to Cloudflare. No note (today) = everything to the Google link, exactly as before. Only for the
      built-in office link; a phone set up with another link is never redirected. If Cloudflare cannot be reached, the
      same request is sent once to the Google link (which hands it on or answers it), but only if it is safe to repeat. */
-  var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
+  var CF_RE = /^https:\/\/(office-hub-api|callahan-office)\.[a-z0-9-]+\.workers\.dev$/;   // v26: the new name too
   var READS = { sync: 1, hub: 1, 'to.view': 1, 'dd.feed': 1, 'dd.day': 1, me: 1, 'push.info': 1, 'dd.staff': 1, 'dd.photo.get': 1, ping: 1 };
   function cfUrl() { var u = cleanUrl(C.CF_URL || ''); return CF_RE.test(u) || LOCAL_RE.test(u) ? u : ''; }
   /* v25 CFFirst: with no route note yet (a new phone, pairing, signing in) the Cloudflare link is used first, as if the office said "live".
