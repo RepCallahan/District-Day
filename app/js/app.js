@@ -1,5 +1,5 @@
 /* Office Hub phone app v1 (v9: Add to my Calendar in Settings; v10: coverage for admins): Office Hub, District Day (finalized days only, read-only), Time Off.
-   Data comes from the Office Hub Apps Script (Phone add-on). No Trello key or token is used. */
+   Data comes from the Callahan Office server. No Trello key or token is used. */
 (function () {
   'use strict';
   var A = window.OHPApi, C = window.OHP_CONFIG || {};
@@ -301,10 +301,11 @@
     if (S.busy) return S.busy;
     if (!A.getSession()) return silentUnlock().then(function (ok) { if (ok) return refresh(full); });
     S.lastTry = Date.now();
-    var req = { a: 'sync', dd: needDd() ? 1 : 0 };
+    var req = { a: 'sync', dd: needDd() ? 1 : 0 }, t0 = (window.performance && performance.now) ? performance.now() : Date.now();   // v28: refresh time
     if (S.st && S.stDd === req.dd && !OUT.n) req.since = S.st;   // v6: "anything new since?" (tiny answer when nothing changed)
     S.busy = A.call(req).then(function (j) {
       S.busy = null;
+      S.refreshMs = ((window.performance && performance.now) ? performance.now() : Date.now()) - t0;   // v28
       syncDone(j, req.dd);
     }, function (e) {
       S.busy = null;
@@ -1309,7 +1310,7 @@
     return '<form class="req" id="an-form" novalidate>' +
       '<div class="f"><label for="an-title">Title</label><input id="an-title" type="text" maxlength="80" placeholder="e.g. Office closed Friday" autocomplete="off"></div>' +
       '<div class="f"><label for="an-msg">Message <span class="opt" id="an-count">0 / 400</span></label><textarea id="an-msg" maxlength="400" rows="5" placeholder="What should staff know?"></textarea></div>' +
-      '<div class="f"><label for="an-url">Link <span class="opt">(optional, shown as “Click here”)</span></label><input id="an-url" type="text" maxlength="300" inputmode="url" autocapitalize="none" placeholder="https://docs.google.com/forms/…"></div>' +
+      '<div class="f"><label for="an-url">Link <span class="opt">(optional, shown as “Click here”)</span></label><input id="an-url" type="text" maxlength="300" inputmode="url" autocapitalize="none" placeholder="https://…"></div>' +
       (isEdit ? '' : '<details class="office-link" id="an-sched"><summary>Schedule for later (optional)</summary><div class="f2" style="margin-top:8px"><div class="f"><label for="an-date">Date</label><input id="an-date" type="date"></div><div class="f"><label for="an-time">Time</label><input id="an-time" type="time"></div></div>' +
       '<p class="muted" style="font-size:12.5px;margin:6px 0 0">Times are US Central (Wisconsin). Staff won’t see it, and nothing is sent, until then.</p></details>') +
       (v5
@@ -1864,7 +1865,7 @@
   }
   function pushKeyBytes(b64) { var s = String(b64).replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; var bin = atob(s), a = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
   function pushGetKey() {
-    var c = A.ls('push.key'), base = PUSH.info && PUSH.info.url;
+    var c = A.ls('push.key'), base = String(C.CF_URL || '').replace(/\/+$/, '');   // v28: the notification key comes from the Callahan Office server
     if (c && c.url === base && c.key) return Promise.resolve(c.key);
     return fetch(base + '/key', { cache: 'no-store', credentials: 'omit' }).then(function (r) { return r.json(); }).then(function (j) {
       if (!j || !j.ok || !j.key) throw A.err('PUSH_FAILED');
@@ -2047,10 +2048,15 @@
   }
   /* v23b: separate admin setting (office): days admin phones stay unlocked (0 = Every time, the v22 rules). Staff text is exactly v22. */
   function adminUnlockDays() { var v = Math.round(Number(((S.v5 || A.ls('v5') || {}).adminDays) || 0)); return v >= 1 && v <= 90 ? v : 0; }
+  function lastRefreshText() {   // v28: "0.3s at 9:58 AM"
+    if (!S.lastRefresh) return 'not yet';
+    var d = new Date(S.lastRefresh), hh = d.getHours(), mm = d.getMinutes();
+    return (S.refreshMs != null ? (Math.max(0, S.refreshMs) / 1000).toFixed(1) + 's at ' : '') + (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + ' ' + (hh < 12 ? 'AM' : 'PM');
+  }
   function openSettings() {
     var me = S.me || A.ls('me') || {};
     var h = '<div class="card"><div class="kv"><span>Signed in as</span><b>' + esc(me.name || '') + '</b></div><div class="kv"><span>This phone</span><b>' + esc(me.label || 'Phone') + '</b></div>' +
-      '<div class="kv"><span>Unlock</span><b>' + esc(me.admin && adminUnlockDays() ? 'Stays unlocked ' + adminUnlockDays() + (adminUnlockDays() === 1 ? ' day' : ' days') + ' on this phone' : me.admin ? 'Face ID or PIN each time you open the app' : 'Stays unlocked ' + ((S.v5 || A.ls('v5') || {}).staffDays || 30) + ' days on this phone') + '</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div></div>';
+      '<div class="kv"><span>Unlock</span><b>' + esc(me.admin && adminUnlockDays() ? 'Stays unlocked ' + adminUnlockDays() + (adminUnlockDays() === 1 ? ' day' : ' days') + ' on this phone' : me.admin ? 'Face ID or PIN each time you open the app' : 'Stays unlocked ' + ((S.v5 || A.ls('v5') || {}).staffDays || 30) + ' days on this phone') + '</b></div><div class="kv"><span>Version</span><b>' + esc(C.VERSION || '1') + '</b></div><div class="kv"><span>Last refresh</span><b>' + esc(lastRefreshText()) + '</b></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Notifications</h2></div><div id="push-body"><p class="push-note">Checking…</p></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Face ID</h2></div><div id="fid-body"><p class="push-note">Checking…</p></div></div>';
     h += '<div class="card"><div class="card-head"><h2>Calendar</h2></div><div id="cal-body">' + calBody((S.to || {}).cal) + '</div></div>';   // v9
@@ -2122,8 +2128,8 @@
     }, function (e) { $('#sheet-body').innerHTML = '<p class="form-error">' + esc(msg(e)) + '</p>'; });
   }
   function adminDd(changing) {
-    openSheet(changing ? 'New District Day link' : 'District Day link', '<p class="muted" style="margin:0">Paste the District Day planner’s Web App link (from the District Day script: Deploy → Manage deployments → Web app URL, ending in /exec). The office server checks it and links with its own read key; no Trello keys are used.</p>' +
-      '<div class="f"><label for="dd-url">District Day link</label><input id="dd-url" type="url" inputmode="url" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></div><p class="form-error" id="dd-err"></p><button type="button" class="btn primary block" id="dd-go">' + (changing ? 'Save new link' : 'Connect') + '</button>');
+    openSheet(changing ? 'New District Day link' : 'District Day link', '<p class="muted" style="margin:0">Paste the District Day link the office gave you. The office server checks it and links with its own read key; no Trello keys are used.</p>' +
+      '<div class="f"><label for="dd-url">District Day link</label><input id="dd-url" type="url" inputmode="url" spellcheck="false" placeholder="https://…"></div><p class="form-error" id="dd-err"></p><button type="button" class="btn primary block" id="dd-go">' + (changing ? 'Save new link' : 'Connect') + '</button>');
     $('#dd-go').addEventListener('click', function () {
       var b = $('#dd-go'); b.disabled = true; $('#dd-err').textContent = '';
       A.call({ a: 'admin.dd', url: $('#dd-url').value.trim() }).then(function () { closeSheet(); toast('District Day is connected.'); S.ddErr = null; S.ddConnected = true; return refresh(false); }, function (e) { b.disabled = false; $('#dd-err').textContent = msg(e); });

@@ -16,26 +16,19 @@
   </style>
 </head>
 <body>
-  <div id="script-locked" hidden>
-    <p><span class="badge ok">Connected to Google</span></p>
-    <div class="row-actions"><button type="button" class="ghost" id="btn-change-connection">Change connection</button></div>
+  <p class="note"><b>App information</b></p>
+  <p class="note" id="app-version">Version 14 (20261212c)</p>
+  <p class="note" id="app-refresh">Last refresh: not yet</p>
+  <div id="script-edit" hidden>
+    <p class="note">District Day saves to office storage on the Callahan Office server. An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
+    <button type="button" class="primary" id="save">Connect to office storage</button>
   </div>
-  <div id="script-edit">
-    <p class="note">Paste the Web App URL from your District Day Apps Script deployment. It is saved on this Trello board (shared with board members). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
-    <p class="note" id="script-edit-note" hidden>The current connection stays in place until a new URL is saved successfully.</p>
-    <div class="field">
-      <label for="script-url">Apps Script Web App URL</label>
-      <input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
-    </div>
-    <button type="button" class="primary" id="save">Save and connect</button>
-    <p class="status" id="status"></p>
-  </div>
-  <script src="./js/store-google-v13-CFRoute.js?v=13"></script>
+  <p class="status" id="status"></p>
+  <script src="./js/store-cf-v14-CallahanOffice.js?v=14"></script>
   <script>
     (function () {
       var t = TrelloPowerUp.iframe();
       var G = window.DDPGoogle;
-      var unlocked = false;
       var status = document.getElementById('status');
       function setStatus(msg, ok) {
         if (!status) return;
@@ -43,47 +36,22 @@
         status.className = 'status' + (msg ? (ok ? ' ok' : ' bad') : '');
       }
       function render(cfg) {
-        var connected = !!(cfg && cfg.on && cfg.u);
-        var locked = document.getElementById('script-locked');
-        var edit = document.getElementById('script-edit');
-        var note = document.getElementById('script-edit-note');
-        var input = document.getElementById('script-url');
-        if (connected && !unlocked) {
-          if (edit) edit.hidden = true;
-          if (locked) locked.hidden = false;
-          if (input) input.value = '';
-          setStatus('', true);
-        } else {
-          if (edit) edit.hidden = false;
-          if (locked) locked.hidden = true;
-          if (input) input.value = '';
-          if (note) note.hidden = !connected;
-        }
+        var connected = !!(cfg && cfg.on && cfg.s);
+        document.getElementById('script-edit').hidden = connected;
+        setStatus(connected ? 'Connected to office storage.' : '', true);
+        G.showInfo();
         try { t.sizeTo('body'); } catch (e) {}
       }
       function load() { return G.getConfig(t).then(render); }
       load();
-      document.getElementById('btn-change-connection').addEventListener('click', function () {
-        if (!confirm('Changing this can break saving for the whole office. Continue?')) return;
-        unlocked = true;
-        G.getConfig(t).then(render);
-      });
       document.getElementById('save').addEventListener('click', function () {
-        var url = document.getElementById('script-url').value;
         setStatus('Connecting…', true);
-        G.connect(t, url).then(function () {
-          unlocked = false;
+        G.connect(t).then(function () {
           setStatus('Connected. You can close this and open District Day.', true);
           return load();
         }, function (err) {
-          var msg = {
-            BAD_URL: 'That does not look like an Apps Script Web App URL. It should end in /exec.',
-            NETWORK: 'Could not reach the script. Check the URL and that the Web App is deployed.',
-            TIMEOUT: 'The script did not answer in time. Try again.',
-            BAD_SECRET: 'This board’s access key was refused. Run setup() again only if you were told to reset access.',
-            CONFIG_SAVE: 'Trello could not save the setting on this board.',
-            BAD_RESPONSE: 'The script answered, but not in the expected way. Confirm you pasted the District Day script and deployed it as a Web App.'
-          };
+          var msg = { NETWORK: 'Could not reach office storage. Check the internet connection and try again.', TIMEOUT: 'Office storage did not answer in time. Try again.',
+            BAD_SECRET: 'This board’s access key was refused.', CONFIG_SAVE: 'Trello could not save the setting on this board.', BAD_RESPONSE: 'Office storage answered in an unexpected way. Try again.' };
           setStatus(msg[err && err.code] || ('Could not connect (' + ((err && err.code) || 'error') + ').'), false);
           try { t.sizeTo('body'); } catch (e) {}
         });

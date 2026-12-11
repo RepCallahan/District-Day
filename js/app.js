@@ -97,7 +97,7 @@
       el.innerHTML = 'Not connected — saved in this browser only · <button type="button" data-section="settings">Settings</button>';
       return;
     }
-    el.textContent = s === 'saving' ? 'Saving…' : 'Saved to Google';
+    el.textContent = s === 'saving' ? 'Saving…' : 'Saved';
     el.className = 'badge ' + (s === 'saving' ? 'off' : 'ok');
   }
   Store.onChange(function (e) {
@@ -1248,7 +1248,7 @@
       '<button class="primary" id="btn-fin"' + (fin.ok ? '' : ' disabled') + '>' + (d.finalized ? 'Finalize again' : 'Finalize District Day') + '</button>' +
       '<button class="ghost" id="btn-pdf">Download clerk PDF</button><button class="ghost" id="btn-staff-pdf">Download staff sheet PDF</button><button class="ghost" id="btn-print-clerk">Print clerk sheet</button><button class="ghost" id="btn-print-full">Print full itinerary</button>' +
       '<a class="ghost linkbtn" target="_blank" rel="noopener" href="' + h(ml.a) + '">Apple Maps route</a></div>' +
-      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>' +
+      '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when office storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>' +
       (d.finalized ? '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT \u00b7 Calendar check: ' + h(d.finalized.check) + '</p>' +
         '<div class="fin-panel" id="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Download the clerk PDF or the staff sheet PDF when you want them.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>' : '') + '<div id="itin-status"></div></div>';
     if (actions) actions.innerHTML = act;
@@ -1425,7 +1425,7 @@
     var btn = $('#btn-fin-plan'); if (btn) btn.disabled = !(fin.ok && hasMeet);
     var html = '';
     if (!hasMeet) html += '<p class="muted small-note">Add at least one meeting with an address and arrive-by time before you finalize.</p>';
-    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when Google storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>';
+    else html += '<p class="muted small-note">Finalize is available any time. One click publishes the day for staff phones (when office storage is connected). The clerk PDF and the staff itinerary PDF are not made automatically: use the Download clerk PDF and Download staff sheet PDF buttons when you want them. Meetings, drives and stops go to the office\u2019s subscribed calendar on their own; there is no calendar file to download.</p>';
     if (d.finalized) html += '<p class="signed-note">Finalized ' + new Date(d.finalized.at).toLocaleString('en-US', { timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short' }) + ' CT · Calendar check: ' + h(d.finalized.check) + '</p>' +
       '<div class="fin-panel"><p class="muted small-note" style="margin:0 0 8px">Download the clerk PDF or the staff sheet PDF when you want them.</p><div class="row-actions" style="margin:0"><button class="primary" id="dl-clerk">Download clerk PDF</button><button class="primary" id="dl-staff">Download staff sheet PDF</button></div></div>';
     box.innerHTML = html;
@@ -1606,7 +1606,8 @@
     var el = $('#script-status'), input = $('#script-url');
     var locked = $('#script-locked'), edit = $('#script-edit'), note = $('#script-edit-note');
     var G = window.DDPGoogle;
-    if (!G) { if (el) el.textContent = 'Google storage is not loaded.'; return; }
+    if (!G) { if (el) el.textContent = 'Office storage is not loaded.'; return; }
+    if (G.showInfo) G.showInfo();   // v14: App information (version + last refresh)
     G.getConfig(trelloCtx()).then(function (cfg) {
       var connected = !!(cfg && cfg.on && cfg.u);
       if (connected && !scriptUnlocked) {
@@ -1621,9 +1622,7 @@
       if (input) input.value = '';
       if (note) note.hidden = !connected;
       if (!el) return;
-      if (connected) el.textContent = 'The current connection stays until a new URL is saved successfully.';
-      else if (cfg && cfg.u) el.textContent = 'A URL is saved but not yet connected.';
-      else el.textContent = 'Not connected yet. Paste the Web App URL and click Save and connect.';
+      el.textContent = 'Not connected yet. Click Connect to office storage.';
     });
   }
   function connectScript() {
@@ -1634,7 +1633,7 @@
       return G.attach(trelloCtx());
     }).then(function () {
       scriptUnlocked = false;
-      toast('Connected to Google storage.');
+      toast('Connected to office storage.');
       renderScriptSettings();
       return Store.load().then(function (stt) {
         S = stt;
@@ -1644,15 +1643,14 @@
       });
     }, function (err) {
       var msg = {
-        BAD_URL: 'That does not look like an Apps Script Web App URL (it should end in /exec).',
-        NETWORK: 'Could not reach the script. Check the URL and the deployment.',
-        TIMEOUT: 'The script did not answer in time.',
+        NETWORK: 'Could not reach office storage. Check the internet connection.',
+        TIMEOUT: 'Office storage did not answer in time.',
         BAD_SECRET: 'This board’s access key was refused.',
         CONFIG_SAVE: 'Could not save the setting.',
-        BAD_RESPONSE: 'The script answered in an unexpected way.'
+        BAD_RESPONSE: 'Office storage answered in an unexpected way.'
       };
       if (st) st.textContent = msg[err && err.code] || ('Could not connect (' + ((err && err.code) || 'error') + ').');
-      toast('Could not connect to Google storage.');
+      toast('Could not connect to office storage.');
     });
   }
   /* Office Hub-style loader: only for the first open, never for silent auto-refresh. */
@@ -1764,14 +1762,14 @@
         return { name: 'Charging stop', addr: (x.node && x.node.addr) || '', city: '', network: '', kw: '', ports: '', connector: '', arrivePct: '', departPct: '', minutes: Math.round(x.dur), offRouteMi: '', lat: x.node && x.node.lat, lon: x.node && x.node.lon, legSort: 100 + i, manual: true, notes: (x.br && x.br.notes) || '' };
       }))
     });
-    return Promise.resolve().then(function () {   // v11 PdfOnClick: no clerk/staff PDF is built or sent to Google Drive
+    return Promise.resolve().then(function () {   // v11 PdfOnClick: no clerk/staff PDF is built or sent anywhere
       return backend.finalize({
         day: { id: d.id, date: d.date, title: d.title, start: d.start, end: d.end, vehicle: d.vehicle, startPct: d.startPct, meetings: d.meetings, breaks: d.breaks, charges: d.charges, order: d.order, startCustom: d.startCustom, endCustom: d.endCustom, updatedAt: d.updatedAt, uid: d.uid || '', preparedBy: settings().preparedBy },
         summary: summary,
         files: {}   // v11: no files (District Day script v7 saves nothing to Drive)
       });
     }).then(function () { toast('Finalized day saved to the District Day sheet.'); },
-      function (err) { toast('Finalized here, but Google publish failed (' + ((err && err.code) || 'error') + '). Check the Web App URL in Settings.'); });
+      function (err) { toast('Finalized here, but publishing failed (' + ((err && err.code) || 'error') + '). Try again in a minute.'); });
   }
   /* ---------- v8 NotesPhotos: staff notes and photos under each meeting (read-only; added in the Office Hub phone app) ---------- */
   var STAFF = {}, STAFF_TTL = 60000;
@@ -1894,7 +1892,7 @@
     var on = {}; picked.forEach(function (p) { on[p.id] = 1; });
     var msg = '';
     if (!list.length) {
-      if (!backendHas('staffList')) msg = 'Connect Google storage in Settings to load the office staff list.';
+      if (!backendHas('staffList')) msg = 'Connect office storage in Settings to load the office staff list.';
       else if (!R && (ROSTER.busy || !ROSTER.at)) msg = 'Loading the office staff list\u2026';
       else if (ROSTER.err && !R) msg = 'Couldn\u2019t load the office staff list. It will try again in a few minutes.';
       else msg = 'The office staff list isn\u2019t here yet. The Office Hub sends it within a few minutes.';

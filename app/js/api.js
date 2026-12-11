@@ -1,6 +1,6 @@
-/* Office Hub phone: talks to the Office Hub Apps Script (Phone add-on), and (v24) to the Office Hub's Cloudflare link when the office says so.
+/* Office Hub phone v28 (CallahanOffice): talks to the Callahan Office server only (OHP_CONFIG.CF_URL). No other address, no fallback.
    Requests are POSTed as text/plain starting with "OFFICEPHONE1:" (no CORS preflight).
-   This file holds no keys. The device token is created by the script at pairing and kept
+   This file holds no keys. The device token is created by the office at pairing and kept
    only on this phone; the PIN is never stored (only a salted hash for offline unlock). */
 (function (root) {
   'use strict';
@@ -8,7 +8,6 @@
   var P = C.STORE || 'officehub.phone.';
   var PREFIX = 'OFFICEPHONE1:';
   var TIMEOUT = 25000;
-  var URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/?#]+\/|macros\/)s\/[A-Za-z0-9_-]{10,}\/exec$/;
   var LOCAL_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/[^?#]*$/; // local testing only
 
   function ls(k, v) {
@@ -19,25 +18,13 @@
     return v;
   }
   function cleanUrl(u) { return String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, ''); }
-  function isUrl(u) { u = cleanUrl(u); return URL_RE.test(u) || LOCAL_RE.test(u); }
-  function url() { var u = ls('url') || C.OFFICE_URL || ''; return isUrl(u) ? cleanUrl(u) : ''; }
-  /* v24 CFRoute: the office adds "route" to its answers once the Cloudflare copy is on. reads = reading from Cloudflare,
-     live = everything to Cloudflare. No note (today) = everything to the Google link, exactly as before. Only for the
-     built-in office link; a phone set up with another link is never redirected. If Cloudflare cannot be reached, the
-     same request is sent once to the Google link (which hands it on or answers it), but only if it is safe to repeat. */
-  var CF_RE = /^https:\/\/(office-hub-api|callahan-office)\.[a-z0-9-]+\.workers\.dev$/;   // v26: the new name too
+  function isUrl(u) { u = cleanUrl(u); return u === cfUrl() || LOCAL_RE.test(u); }
+  function url() { return cfUrl(); }   // v28: always the Callahan Office server (a link saved by an older version is not used)
+  var CF_RE = /^https:\/\/callahan-office\.[a-z0-9-]+\.workers\.dev$/;
   var READS = { sync: 1, hub: 1, 'to.view': 1, 'dd.feed': 1, 'dd.day': 1, me: 1, 'push.info': 1, 'dd.staff': 1, 'dd.photo.get': 1, ping: 1 };
   function cfUrl() { var u = cleanUrl(C.CF_URL || ''); return CF_RE.test(u) || LOCAL_RE.test(u) ? u : ''; }
-  /* v25 CFFirst: with no route note yet (a new phone, pairing, signing in) the Cloudflare link is used first, as if the office said "live".
-     A note still wins (reads / live); if Cloudflare cannot be reached a reading request goes once to the Google link, as in v24. */
-  function route() { var r = ls('route'); return r === 'live' || r === 'reads' ? r : (cfUrl() ? 'live' : ''); }
-  function noteRoute(j) { if (j && j.route && typeof j.route.m === 'string') ls('route', j.route.m === 'live' || j.route.m === 'reads' ? j.route.m : null); }
-  function pick(payload, base) {
-    var cf = cfUrl(), m = route();
-    if (!cf || !m || !base || base !== cleanUrl(C.OFFICE_URL || '')) return base;
-    if (m === 'live' || READS[payload.a]) return cf;
-    return base;
-  }
+  function route() { return 'live'; }
+  function pick() { return cfUrl(); }
   function err(code, extra) { var e = new Error(code); e.code = code; if (extra) Object.keys(extra).forEach(function (k) { e[k] = extra[k]; }); return e; }
 
   var session = null;
@@ -71,9 +58,9 @@
     });
   }
   function call1(payload, opts) {
-    var base = opts.url || url();
+    var base = url();
     if (!base) return Promise.reject(err('NO_URL'));
-    var target = pick(payload, base);   // v25: pairing (it passes the link typed or the built-in one) is also sent to Cloudflare when that link is the built-in office link (pick() only redirects the built-in link)
+    var target = base;   // v28: the Callahan Office server   // v25: pairing (it passes the link typed or the built-in one) is also sent to Cloudflare when that link is the built-in office link (pick() only redirects the built-in link)
     if (!opts.noAuth) {
       var s = getSession();
       if (!s && pend) {
@@ -94,17 +81,13 @@
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: PREFIX + JSON.stringify(payload), signal: ctrl ? ctrl.signal : undefined
     };
-    return fetch(target, init).then(null, function (e) {
-      if (target === base || (e && e.name === 'AbortError') || !(READS[payload.a] || RETRY[payload.a])) throw e;
-      return fetch(base, init);   // v24: Cloudflare not reachable -> the Google link, once (only requests that are safe to repeat)
-    }).then(function (res) { return res.text(); }, function (e) {
+    return fetch(target, init).then(function (res) { return res.text(); }, function (e) {
       if (timer) clearTimeout(timer);
       throw err(e && e.name === 'AbortError' ? 'TIMEOUT' : 'OFFLINE');
     }).then(function (txt) {
       if (timer) clearTimeout(timer);
       var j = null;
       try { j = JSON.parse(txt); } catch (e) { throw err('NO_ADDON'); }
-      noteRoute(j);   // v24
       if (!j || !j.ok) {
         var e2 = err((j && j.code) || 'ERROR', j || {});
         if (e2.code === 'LOCKED' || e2.code === 'REVOKED') setSession(null);
@@ -144,7 +127,7 @@
     setSession: setSession, getSession: getSession, setPending: setPending, rememberPin: rememberPin, checkPinOffline: checkPinOffline, forget: forget,
     pair: function (u, code, pin, label) {
       return call({ a: 'pair', code: code, pin: pin, label: label }, { url: u, noAuth: true }).then(function (j) {
-        ls('url', cleanUrl(u)); ls('token', j.token); ls('me', j.me); ls('welcomed', null); setSession(j.s, j.exp, j.keep);
+        ls('url', url()); ls('token', j.token); ls('me', j.me); ls('welcomed', null); setSession(j.s, j.exp, j.keep);
         return rememberPin(pin).then(function () { return j; });
       });
     },

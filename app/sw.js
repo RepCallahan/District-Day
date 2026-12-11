@@ -1,10 +1,10 @@
-/* Office Hub phone: offline shell. Office data (script.google.com) and routing are never cached here;
+/* Office Hub phone v28: offline shell. Office data (the Callahan Office server) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v27';
+var CACHE = 'office-hub-phone-v28';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=27.0', 'js/config.js?v=27.0', 'js/api.js?v=27.0', 'js/app.js?v=27.0',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=28.0', 'js/config.js?v=28.0', 'js/api.js?v=28.0', 'js/app.js?v=28.0',
   'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
 /* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
