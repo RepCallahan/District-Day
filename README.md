@@ -1,22 +1,22 @@
 # District Day Planner (Trello Power-Up, v7b)
 
-Status in the lower left: **Saved to Google** when the Apps Script is connected; **Not connected — saved in this browser only** (with a Settings link) until you paste the Web App URL. The revision number stays internal and is not shown.
+Status in the lower left: **Saved** when connected to the Callahan Office server; **Not connected — saved in this browser only** (with a Settings link) until the board is connected. The revision number stays internal and is not shown.
 
-Once the Web App URL is connected, Settings shows only **Connected to Google** and a **Change connection** button. Changing the URL requires a confirmation and does not take effect until a new URL is saved successfully. The URL itself is not shown.
+Once the Web App URL is connected, Settings shows only **Connected to office storage** and a **Change connection** button. Changing the URL requires a confirmation and does not take effect until a new URL is saved successfully. The URL itself is not shown.
 
 The Power-Up icon is a clean car glyph in navy `#1b365d` (no burgundy). In Trello admin, the listing icon is `https://repcallahan.github.io/District-Day/img/icon-192.png`. The board button uses the same absolute-URL pattern as Office Hub (`light` = navy `img/icon-light.svg` for light headers, `dark` = white `img/icon-dark.svg` for dark headers).
 
-On open, a loading screen (the Office Hub seal and ring) stays up until the first Google load finishes. After that, the planner refreshes from Google automatically on focus and about every minute while idle — it will not overwrite a day you are mid-edit, and those background refreshes do not show the loading screen again.
+On open, a loading screen (the Office Hub seal and ring) stays up until the first load from the office server finishes. After that, the planner refreshes from the office server automatically on focus and about every minute while idle — it will not overwrite a day you are mid-edit, and those background refreshes do not show the loading screen again.
 
 The Itinerary page has a day picker at the top: pills for upcoming saved days (today or later), each with the date and a Draft or Finalized tag. It defaults to the next upcoming day. Turn on **Past days** to see earlier itineraries. Choosing a day updates the map, timeline, and summary. This is only a view — it does not change the day you have open for editing, and nothing in Google storage is migrated.
 
 The itinerary map is a real basemap (Leaflet with OpenFreeMap Liberty, which has an Apple Maps-like look, no API key, no Google tiles). CARTO Voyager now requires a key, so it is not used. The route is drawn in Apple-blue with numbered navy pins.
 
-The sample-day buttons and the “Reload from Google” button are removed; refresh is automatic.
+The sample-day buttons and the “Reload” button are removed; refresh is automatic.
 
 Plan a day of district meetings and travel for Rep. Callahan, AD35. This folder is meant for a **new** GitHub repository (`repcallahan/District-Day` is the recommendation) and GitHub Pages. It is not part of the Office-Budget repo.
 
-The matching Apps Script is a **separate** file: `District-Day-Script-v1.gs` (with `District-Day-Script-v1-appsscript.json`). Create its own Apps Script project. Do not paste it into the Office Hub or Office Budget script.
+Data is stored on the Callahan Office server (a Cloudflare Worker). There is no Google script or Google account involved.
 
 A short setup guide is in `District-Day-Setup-v1.md` / `.pdf` (same folder as this zip, or next to it when you unpack the install package).
 
@@ -50,7 +50,7 @@ A short setup guide is in `District-Day-Setup-v1.md` / `.pdf` (same folder as th
 ## What is not in these files
 
 - No Trello key or token. Do not add one. The Power-Up runs inside Trello and does not need them.
-- The Apps Script Web App URL is pasted in Settings and stored on the Trello board (board-shared pluginData). It is not in the code.
+- The office server connection is set in Settings and stored on the Trello board (board-shared pluginData). It is not in the code.
 - No email sending.
 - The Office Hub phone app is Phase 2. This script already has the phone-ready endpoints (finalized-day feed, read-only day fetch, arrival check-ins, and a Time Off contract stub).
 

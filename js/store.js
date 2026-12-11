@@ -1,9 +1,9 @@
 /* District Day Planner: data layer.
    The app talks only to DDPStore (load / save / subscribe). The backend underneath is swappable:
-     - SimGoogle (this demo): localStorage that behaves like Office Hub's Google storage (rev + base conflict check,
+     - SimGoogle (this demo): localStorage that behaves like Office Hub's office storage (rev + base conflict check,
        OFFICEDATA1 get/put semantics) so the real adapter is a drop-in.
-     - GoogleOfficeData (production, see store-google.example.js): POSTs "OFFICEDATA1:{a:'get'|'put',app:'planner',k:<key>,...}"
-       to the Office Budget Email Apps Script web app, key kept in Trello board pluginData 'g' (never shown).
+     - GoogleOfficeData (production, see store-cf-v14-CallahanOffice.js): POSTs "OFFICEDATA1:{a:'get'|'put',app:'planner',k:<key>,...}"
+       to the Callahan Office server, key kept in Trello board pluginData 'g' (never shown).
    One JSON blob: { v:1, settings:{...}, days:{ 'YYYY-MM-DD': day }, current:'YYYY-MM-DD' }  (limit 300,000 chars in the script). */
 (function (root) {
   'use strict';
