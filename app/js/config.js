@@ -5,7 +5,7 @@
    v24 CFRoute: CF_URL is the Office Hub's new Cloudflare link. The app uses it only after the office's own answers say
    "route: reads/live"; until then (and if it cannot be reached) everything goes to OFFICE_URL exactly as before. */
 window.OHP_CONFIG = {
-  VERSION: '24.0.0',
+  VERSION: '25.0.0',
   OFFICE_URL: 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec',
   CF_URL: 'https://office-hub-api.calvin-callahan.workers.dev',   // v24: the new Cloudflare link (used only when the office says so; not a password)
   STORE: 'officehub.phone.',

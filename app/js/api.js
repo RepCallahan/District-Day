@@ -28,7 +28,9 @@
   var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
   var READS = { sync: 1, hub: 1, 'to.view': 1, 'dd.feed': 1, 'dd.day': 1, me: 1, 'push.info': 1, 'dd.staff': 1, 'dd.photo.get': 1, ping: 1 };
   function cfUrl() { var u = cleanUrl(C.CF_URL || ''); return CF_RE.test(u) || LOCAL_RE.test(u) ? u : ''; }
-  function route() { var r = ls('route'); return r === 'live' || r === 'reads' ? r : ''; }
+  /* v25 CFFirst: with no route note yet (a new phone, pairing, signing in) the Cloudflare link is used first, as if the office said "live".
+     A note still wins (reads / live); if Cloudflare cannot be reached a reading request goes once to the Google link, as in v24. */
+  function route() { var r = ls('route'); return r === 'live' || r === 'reads' ? r : (cfUrl() ? 'live' : ''); }
   function noteRoute(j) { if (j && j.route && typeof j.route.m === 'string') ls('route', j.route.m === 'live' || j.route.m === 'reads' ? j.route.m : null); }
   function pick(payload, base) {
     var cf = cfUrl(), m = route();
@@ -71,7 +73,7 @@
   function call1(payload, opts) {
     var base = opts.url || url();
     if (!base) return Promise.reject(err('NO_URL'));
-    var target = opts.url ? base : pick(payload, base);   // v24
+    var target = pick(payload, base);   // v25: pairing (it passes the link typed or the built-in one) is also sent to Cloudflare when that link is the built-in office link (pick() only redirects the built-in link)
     if (!opts.noAuth) {
       var s = getSession();
       if (!s && pend) {
