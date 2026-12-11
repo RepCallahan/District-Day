@@ -146,17 +146,14 @@
         <div class="sa-alert" role="radiogroup" aria-label="Time to leave alert" id="leave-opts"></div>
       </div>
       <div class="card"><h2>Saved start and end locations</h2><div class="saved-list" id="set-places"></div></div>
-      <div class="card"><h2>Google storage</h2>
-        <div id="script-locked" hidden>
-          <p><span class="badge ok">Connected to Google</span></p>
-          <div class="row-actions"><button type="button" class="ghost" id="btn-change-connection">Change connection</button></div>
-        </div>
-        <div id="script-edit">
-          <p class="muted small-note">Paste the Web App URL from the District Day Apps Script. It is saved on this Trello board (or in this browser if you open the planner outside Trello). An access key is created automatically and is never shown. This does not use a Trello key or token.</p>
-          <p class="muted small-note" id="script-edit-note" hidden>The current connection stays in place until a new URL is saved successfully.</p>
-          <div class="field"><label for="script-url">Apps Script Web App URL</label><input type="url" id="script-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+      <div class="card"><h2>App information</h2>
+        <p class="muted small-note" id="app-version">Version 14 (20261212c)</p>
+        <p class="muted small-note" id="app-refresh">Last refresh: not yet</p>
+        <div id="script-locked" hidden></div>
+        <div id="script-edit" hidden>
+          <p class="muted small-note" id="script-edit-note" hidden></p>
           <p class="muted small-note" id="script-status">Not connected yet.</p>
-          <div class="row-actions"><button type="button" class="primary" id="btn-connect">Save and connect</button></div>
+          <div class="row-actions"><button type="button" class="primary" id="btn-connect">Connect to office storage</button></div>
         </div>
       </div>
     </section>
@@ -172,10 +169,10 @@
 <script src="./js/seal-data.js?v=5"></script>
 <script src="./js/engine.js?v=8"></script>
 <script src="./js/store.js?v=5"></script>
-<script src="./js/store-google-v13-CFRoute.js?v=13"></script>
+<script src="./js/store-cf-v14-CallahanOffice.js?v=14"></script>
 <script src="./js/ics.js?v=5"></script>
 <script src="./js/clerk-fonts-logo-v6.js?v=6"></script>
 <script src="./js/pdf-v12-StaffAlong.js?v=12"></script>
-<script src="./js/app.js?v=12"></script>
+<script src="./js/app.js?v=14"></script>
 </body>
 </html>
