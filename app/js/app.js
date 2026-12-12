@@ -183,6 +183,7 @@
     var me = A.ls('me'); $('#lock-hello').textContent = me && me.name ? 'Hi, ' + firstName(me.name) : 'Office Hub';
     lockPin = ''; dots($('#lock-dots'), 0); $('#lock-err').textContent = note || ''; show('scr-lock'); loader(false);
     var fid = !!(A.ls('faceid') || {}).on; $('#lock-faceid').hidden = !fid;
+    var lp = document.querySelector('#scr-lock .pin-prompt'); if (lp) lp.textContent = fid ? 'Tap anywhere for Face ID, or enter your PIN' : 'Enter your PIN';
     if (fid && auto) lockFaceId(true);                             // v8: no pause; Face ID starts at once
   }
   function lockDigit(d) {
@@ -2512,6 +2513,10 @@
     });
     $('#pair-letters').addEventListener('click', function () { var i = $('#pair-code'); i.setAttribute('inputmode', 'text'); i.placeholder = 'XXXX-XXXX'; i.focus(); });
     $('#lock-faceid').addEventListener('click', function () { lockFaceId(false); });
+    $('#scr-lock').addEventListener('click', function (e) {      // v28.1: iPhone only starts Face ID after a touch, so a touch anywhere on the lock screen (except the keypad and Forgot PIN) starts it
+      if (e.target.closest && e.target.closest('.keypad, #lock-forgot, #lock-faceid')) return;
+      if ((A.ls('faceid') || {}).on) lockFaceId(false);
+    });
     $('#lock-forgot').addEventListener('click', function () {
       openSheet('Forgot PIN?', '<p class="muted" style="margin:0">Ask the office for a new pairing code, then sign out here and pair again with a new PIN.</p><button type="button" class="btn warn block" id="fg-go">Sign out of this phone</button><button type="button" class="btn block" data-close-sheet>Back</button>');
       $('#fg-go').addEventListener('click', function () { A.forget(); closeSheet(); showPair(''); });
