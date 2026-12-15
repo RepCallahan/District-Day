@@ -982,7 +982,7 @@
     var b = [];
     if (a.canChange) b.push(adjBtn('adj-chg', '', r.id, 'Change'));
     if (a.canBack) b.push(adjBtn('adj-back', '', r.id, 'I’m back'));
-    if (a.canMadeUp) b.push(adjBtn('adj-mu', '', r.id, 'Made up time'));
+    if (a.canMadeUp) b.push(adjBtn('adj-mu', '', r.id, 'Make time up'));
     if (a.backPend) b.push(adjBtn('adj-cancel', 'back', a.backPend.id, 'Cancel I’m back'));
     if (a.changePend) b.push(adjBtn('adj-cancel', 'change', a.changePend.id, 'Cancel change'));
     (a.muPend || []).forEach(function (m) { b.push(adjBtn('adj-cancel', 'madeup', m.id, 'Cancel made up ' + mhS(m.mh))); });
@@ -1007,27 +1007,42 @@
   function muMd22(d) { var x = pd(d); return MS[x.getMonth()] + ' ' + x.getDate(); }
   function muWeekOk22(r, d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '') || !r) return false; var w = pd(d).getDay(); if (w === 0 || w === 6) return false; var m = muMonday22(d); return m >= muMonday22(r.start) && m <= muMonday22(r.end); }
   function muWeekMsg22(r) { return 'Made up time must be in the same work week as the time off: Mon ' + muMd22(muMonday22(r.start)) + ' – Fri ' + muMd22(addDays(muMonday22(r.end), 4)) + ' (Monday to Friday).'; }
+  /* v23: make time up with From and To times; only hours taken off in that same week (checked for requests over several weeks) */
+  function muMin23(t) { var q = String(t || '0:0').split(':'); return (+q[0]) * 60 + (+q[1] || 0); }
+  function muWeekTaken23(r, d) {
+    if (r.mode === 'custom' || muMonday22(r.start) === muMonday22(r.end)) return null;   // one week: the request total already applies
+    var sc = (S.to || {}).schedule || { days: [1, 2, 3, 4, 5], hours: 8 }, m = muMonday22(d), a = m > r.start ? m : r.start, e = addDays(m, 4) < r.end ? addDays(m, 4) : r.end, n = 0;
+    for (var x = a; x <= e; x = addDays(x, 1)) if ((sc.days || []).indexOf(pd(x).getDay()) >= 0) n++;
+    return Math.round(n * (+sc.hours || 8) * 1000);
+  }
   function muNew(id) {
     var r = reqById19(id), a = r && r.adj; if (!r || !a || !a.canMadeUp) { toast('Nothing to add to this request.', true); return; }
-    openSheet('Made up time',
-      '<form class="req" id="mu-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">You can add up to ' + esc(hrsT(a.capLeftMh)) + ' for this request.</div></div>' +
-      '<div class="f2"><div class="f"><label for="mu-hrs">Hours made up</label><input id="mu-hrs" type="text" inputmode="decimal" autocomplete="off" placeholder="e.g. 2.5"></div><div class="f"><label for="mu-date">Date worked</label><input id="mu-date" type="date" value="' + today() + '"></div></div>' +
-      '<div class="f"><label for="mu-what">Note</label><textarea id="mu-what" maxlength="200" placeholder="e.g. Worked Saturday morning"></textarea></div>' +
+    openSheet('Make time up',
+      '<form class="req" id="mu-form" novalidate><div class="card"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">Pick the day and the hours you will work extra. You can make up to ' + esc(hrsT(a.capLeftMh)) + ' for this request.</div></div>' +
+      '<div class="f"><label for="mu-date">Day you will make it up</label><input id="mu-date" type="date" value="' + (muWeekOk22(r, r.start) ? r.start : muMonday22(r.start)) + '"></div>' +
+      '<div class="f2"><div class="f"><label for="mu-from">From</label><input id="mu-from" type="time" step="900"></div><div class="f"><label for="mu-to">To</label><input id="mu-to" type="time" step="900"></div></div>' +
+      '<div class="summary" id="mu-len"></div>' +
+      '<div class="f"><label for="mu-what">Note (optional)</label><textarea id="mu-what" maxlength="150"></textarea></div>' +
       '<div class="summary" id="mu-week"></div>' +
-      '<div class="summary">An admin approves it, then the hours go back to your ' + esc(r.polName) + '.</div><p class="form-error" id="mu-err" role="alert"></p>' +
+      '<div class="summary">An admin has to approve this before you work the extra time. Once approved, the hours go back to your ' + esc(r.polName) + '.</div><p class="form-error" id="mu-err" role="alert"></p>' +
       '<button type="submit" class="btn primary block" id="mu-go">Send for approval</button></form>');
-    var updW = function () { var d = $('#mu-date').value, el = $('#mu-week'), bad = !!d && !muWeekOk22(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: Mon ' + muMd22(muMonday22(r.start)) + ' – Fri ' + muMd22(addDays(muMonday22(r.end), 4)) + ' (Monday to Friday).'; };
-    $('#mu-date').addEventListener('input', updW); $('#mu-date').addEventListener('change', updW); updW();
+    var updW = function () { var d = $('#mu-date').value, el = $('#mu-week'), bad = !!d && !muWeekOk22(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: Mon ' + muMd22(muMonday22(r.start)) + ' – Fri ' + muMd22(addDays(muMonday22(r.end), 4)) + ' (Monday to Friday).';
+      var f = $('#mu-from').value, t = $('#mu-to').value, ln = $('#mu-len'); ln.textContent = f && t && muMin23(t) > muMin23(f) ? 'That is ' + hrsT(Math.round((muMin23(t) - muMin23(f)) * 1000 / 60)) + '.' : ''; };
+    ['#mu-date', '#mu-from', '#mu-to'].forEach(function (k) { $(k).addEventListener('input', updW); $(k).addEventListener('change', updW); }); updW();
     $('#mu-form').addEventListener('submit', function (ev) {
       ev.preventDefault();
-      var mh = mhIn($('#mu-hrs').value), d = $('#mu-date').value, what = $('#mu-what').value.trim();
-      if (!(mh > 0) || mh > 24000) { $('#mu-err').textContent = MSG.BAD_HOURS; return; }
+      var d = $('#mu-date').value, note = $('#mu-what').value.trim(), f = $('#mu-from').value, t = $('#mu-to').value;
+      if (!f || !t) { $('#mu-err').textContent = 'Pick the time you will start and finish.'; return; }
+      if (muMin23(t) <= muMin23(f)) { $('#mu-err').textContent = 'The finish time must be after the start time.'; return; }
+      var mh = Math.round((muMin23(t) - muMin23(f)) * 1000 / 60);
       if (mh > a.capLeftMh) { $('#mu-err').textContent = 'That is more than the ' + hrsT(a.capLeftMh) + ' left on this request.'; return; }
-      if (!d) { $('#mu-err').textContent = 'Pick the date you worked.'; return; }
+      if (!d) { $('#mu-err').textContent = 'Pick the day you will make it up.'; return; }
+      if (d < today()) { $('#mu-err').textContent = 'That day has already passed. Pick today or a later day, and wait for approval before working it.'; return; }
       if (!muWeekOk22(r, d)) { $('#mu-err').textContent = muWeekMsg22(r); return; }   // v22
-      if (!what) { $('#mu-err').textContent = 'Add a short note.'; return; }
+      var wk = muWeekTaken23(r, d); if (wk != null && mh > wk) { $('#mu-err').textContent = 'You took ' + hrsT(wk) + ' off that week, so you can make up at most ' + hrsT(wk) + ' that week.'; return; }
+      var what = 'Make-up ' + fT(muMin23(f)) + ' to ' + fT(muMin23(t)) + (note ? ' - ' + note : '');
       var btn = $('#mu-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#mu-err').textContent = '';
-      A.call({ a: 'to.madeup', id: id, hours: $('#mu-hrs').value.trim(), date: d, what: what }).then(function () { closeSheet(); toast('Made up time sent for approval: ' + hrsT(mh) + '.'); return refresh(false); },
+      A.call({ a: 'to.madeup', id: id, hours: mhS(mh), date: d, what: what }).then(function () { closeSheet(); toast('Made up time sent for approval: ' + hrsT(mh) + '.'); return refresh(false); },
         function (er) { btn.disabled = false; btn.textContent = 'Send for approval'; $('#mu-err').textContent = msg(er); });
     });
   }
