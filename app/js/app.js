@@ -1568,7 +1568,7 @@
         try { var f = new File([blob], j.name || (blob.type === 'text/html' ? 'Signed record.html' : 'Signed copy.pdf'), { type: blob.type }); if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: title }).catch(function () {}); return; } } catch (e) {}
         window.open(url, '_blank');
       };
-    }, function (e) { toast(msg(e), true); });
+    }, function (e) { var c = e && e.code; toast(c === 'NOT_AVAILABLE' || c === 'FILE_MISSING' || c === 'NOT_FOUND' ? 'This signed copy is no longer stored, so it can’t be opened.' : msg(e), true); });   // v28.3: older test signings whose files were deleted
   }
 
   /* ---------- v5: Face ID (a passkey on this phone; the office server checks it) ---------- */
