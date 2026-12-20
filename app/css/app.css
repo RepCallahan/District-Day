@@ -440,3 +440,9 @@ body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: 
 .np-locked { font-size: 13px; color: var(--muted); margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .cd-card .row-sub { margin-top: 2px; }
 .np-thumb.np-uploading { display: block; }
+
+/* v28.4: files attached to a time-off request */
+.att-row { margin: 6px 0 2px; display: flex; flex-wrap: wrap; gap: 6px; }
+.att-view { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-item { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.att-item .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; font-weight: 600; }

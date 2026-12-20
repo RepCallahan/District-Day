@@ -815,13 +815,78 @@
 
   /* ---------- Time Off tab ---------- */
   var ST = { pending: ['pend', 'Pending'], approved: ['ok', 'Approved'], rejected: ['off', 'Not approved'], denied: ['off', 'Not approved'], cancelled: ['off', 'Cancelled'] };
+  /* ---------- v28.4: attach files to a time-off request (optional: up to 3, photo or PDF, 10 MB each) ----------
+     Each file is sent to the office server when the request is sent; the request then carries only {id, name, size, type}.
+     Only the sender and admins can open a file. */
+  var ATT = { max: 3, bytes: 10 * 1024 * 1024, files: [] };
+  function attSize(n) { return n >= 1048576 ? (Math.round(n / 104857.6) / 10) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+  function attRead(blob) {
+    return new Promise(function (ok, no) { var fr = new FileReader(); fr.onerror = function () { no(new Error('read')); }; fr.onload = function () { ok(String(fr.result).replace(/^data:[^,]*,/, '')); }; fr.readAsDataURL(blob); });
+  }
+  function attPrep(f) {   // photos are made smaller first (long side 2000 px, JPEG); PDFs go as they are
+    var isImg = /^image\//.test(f.type);
+    if (!isImg || f.type === 'image/heic' || f.type === 'image/heif') return attRead(f).then(function (b64) { return { name: f.name, type: f.type || 'application/octet-stream', b64: b64 }; });
+    return new Promise(function (ok) {
+      var url = URL.createObjectURL(f), im = new Image();
+      function raw() { URL.revokeObjectURL(url); attRead(f).then(function (b) { ok({ name: f.name, type: f.type, b64: b }); }); }
+      im.onload = function () {
+        try {
+          var k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+          var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+          var d = c.toDataURL('image/jpeg', 0.85); URL.revokeObjectURL(url);
+          ok({ name: String(f.name || 'photo').replace(/\.[A-Za-z0-9]+$/, '') + '.jpg', type: 'image/jpeg', b64: d.replace(/^data:[^,]*,/, '') });
+        } catch (e) { raw(); }
+      };
+      im.onerror = raw; im.src = url;
+    });
+  }
+  var ATT_ERR = { BAD_TYPE: 'That kind of file can’t be attached. Use a photo or a PDF.', TOO_BIG: 'That file is too big (10 MB at most).', TOO_MANY: 'Too many saved files for now. Ask an admin.', NOT_AVAILABLE: 'Attachments aren’t available yet.' };
+  function attUploadAll() {
+    var out = [], i = 0;
+    function next() {
+      if (i >= ATT.files.length) return Promise.resolve(out);
+      var f = ATT.files[i++];
+      return attPrep(f.blob).then(function (o) {
+        return A.call({ a: 'to.attach', name: o.name, type: o.type, b64: o.b64, nonce: Math.random().toString(36).slice(2, 12) + Date.now().toString(36) }, { timeout: 60000 }).then(function (j) {
+          if (!j || !j.file) throw new Error('“' + f.name + '” couldn’t be attached. Try again, or send without it.');
+          out.push(j.file); return next();
+        }, function (e) { throw new Error('“' + f.name + '”: ' + (ATT_ERR[e && e.code] || 'it couldn’t be attached. Try again, or send without it.')); });
+      });
+    }
+    return next().catch(function (e) { throw new Error((e && e.message) || 'The file couldn’t be attached. Try again, or send without it.'); });
+  }
+  function attListHtml() {
+    if (!ATT.files.length) return '';
+    return ATT.files.map(function (f, i) { return '<div class="att-item"><span class="att-name">' + esc(f.name) + '</span><span class="muted"> ' + esc(attSize(f.size)) + '</span><button type="button" class="btn small" data-act="att-rm" data-i="' + i + '">Remove</button></div>'; }).join('');
+  }
+  function attHtml(r) {
+    var a = r && Array.isArray(r.files) ? r.files : [];
+    if (!a.length) return '';
+    return '<div class="att-row">' + a.map(function (f) { return '<button type="button" class="btn small att-view" data-act="att-view" data-fid="' + esc(f.id) + '" data-name="' + esc(f.name) + '" data-type="' + esc(f.type) + '">View ' + esc(f.name) + '</button>'; }).join('') + '</div>';
+  }
+  function attView(b) {
+    var id = b.dataset.fid, name = b.dataset.name || 'File', type = b.dataset.type || '';
+    toast('Opening ' + name + '…');
+    A.call({ a: 'to.file', id: id }, { timeout: 45000 }).then(function (j) {
+      var bin = atob(j.b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      var blob = new Blob([arr], { type: j.type || type || 'application/octet-stream' }), url = URL.createObjectURL(blob);
+      openDoc(name, '', url);
+      var drive = $('#doc-drive'); drive.textContent = 'Save or share'; drive.removeAttribute('href');
+      drive.onclick = function (ev) {
+        ev.preventDefault();
+        try { var f = new File([blob], j.name || name, { type: blob.type }); if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(function () {}); return; } } catch (e) {}
+        window.open(url, '_blank');
+      };
+    }, function (e) { var c = e && e.code; toast(c === 'FORBIDDEN' ? 'You can’t open this file.' : c === 'NOT_FOUND' || c === 'FILE_MISSING' ? 'This file is no longer stored.' : msg(e), true); });
+  }
   function reqWhen(r) { return r.mode === 'custom' ? fShort(r.start) + ' · ' + fHM(r.from) + '–' + fHM(r.to) : fRange(r.start, r.end); }
   function reqAmount(r) { return r.mh != null ? hrsT(r.mh) : r.mode === 'custom' ? num(r.hours) + ' hr' : dy(r.days); }   // v18: hours
   function reqRow(r) {
     var s = r.deleted ? ['off', 'Deleted'] : (ST[r.status] || ['off', r.status]);   // v18
     var sub = [reqAmount(r), r.deleted ? 'deleted by the office' : r.edited ? 'changed by the office' : '', r.status === 'approved' && r.decidedBy ? 'by ' + r.decidedBy : '', r.status === 'approved' && r.auto ? 'auto-approved' : '', r.adj && r.adj.endT ? 'ended early at ' + fHM(r.adj.endT) : ''].filter(Boolean).join(' · ');
     return '<li><div class="row-main"><div class="row-title">' + esc(r.polName) + ' · ' + esc(reqWhen(r)) + '</div><div class="row-sub">' + esc(sub) + '</div>' +
-      (r.reason ? '<div class="row-sub">“' + esc(r.reason) + '”</div>' : '') + (r.note && r.status !== 'cancelled' ? '<div class="row-sub"><b>Note:</b> ' + esc(r.note) + '</div>' : '') +
+      (r.reason ? '<div class="row-sub">“' + esc(r.reason) + '”</div>' : '') + attHtml(r) + (r.note && r.status !== 'cancelled' ? '<div class="row-sub"><b>Note:</b> ' + esc(r.note) + '</div>' : '') +
       (r.canCancel ? '<div style="margin-top:6px"><button type="button" class="btn small" data-act="cancel-req" data-id="' + esc(r.id) + '">Cancel request</button></div>' : '') + adjRowHtml(r) +   // v19
 
       '</div><div class="row-side"><span class="badge ' + s[0] + '">' + esc(s[1]) + '</span></div></li>';
@@ -1289,7 +1354,7 @@
       if (p.alsoOut && p.alsoOut.length) extra.push('Also out: ' + p.alsoOut.join(', '));
       return '<li class="pend-item"><div class="row-main"><div class="row-title">' + esc(p.name) + (p.mine ? ' <span class="muted" style="font-weight:500">(you)</span>' : '') + '</div>' +
         '<div class="row-sub">' + esc(p.polName) + ' · ' + esc(when) + ' · ' + esc(amt) + '</div>' +
-        (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') +
+        (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + attHtml(p) +
         (extra.length ? '<div class="row-sub">' + esc(extra.join(' · ')) + '</div>' : '') +
         (p.canDecide ? covPhone(p) : '') +
         (p.canDecide ? '<div class="decide-btns"><button type="button" class="btn small primary" data-act="decide" data-kind="approve" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Approve</button><button type="button" class="btn small warn" data-act="decide" data-kind="reject" data-id="' + esc(p.id) + '"' + (S.offline ? ' disabled' : '') + '>Reject</button></div>'
@@ -1301,7 +1366,7 @@
     var ok = kind === 'approve';
     var amt = p.mh != null ? hrsT(p.mh) : p.mode === 'custom' ? num(p.hours) + ' hr' : dy(p.days);   // v18
     openSheet(ok ? 'Approve request' : 'Reject request',
-      '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + (ok ? covPhone(p) : '') + '</div>' +
+      '<div class="card"><div class="row-title">' + esc(p.name) + '</div><div class="row-sub">' + esc(p.polName) + ' · ' + esc(reqWhen(p)) + ' · ' + esc(amt) + '</div>' + (p.reason ? '<div class="row-sub">“' + esc(p.reason) + '”</div>' : '') + attHtml(p) + (ok ? covPhone(p) : '') + '</div>' +
       '<div class="f"><label for="dc-note">Note to ' + esc(firstName(p.name) || 'them') + ' (optional)</label><textarea id="dc-note" maxlength="2000" placeholder="' + (ok ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>' +
       '<p class="muted" style="margin:0;font-size:13px">Office Hub’s usual Time Off emails and calendar updates apply, the same as deciding on Trello.</p><p class="form-error" id="dc-err" role="alert"></p>' +
       '<button type="button" class="btn ' + (ok ? 'primary' : 'warn') + ' block" id="dc-go">' + (ok ? 'Approve' : 'Reject') + '</button><button type="button" class="btn block" data-close-sheet>Cancel</button>');
@@ -1743,9 +1808,24 @@
       '<div class="f2" id="rq-days"><div class="f"><label for="rq-start">First day</label><input type="date" id="rq-start" value="' + t + '" min="' + addDays(t, -31) + '"></div><div class="f"><label for="rq-end">Last day</label><input type="date" id="rq-end" value="' + t + '"></div></div>' +
       '<div class="f2" id="rq-times" hidden><div class="f"><label for="rq-from">From</label><input type="time" id="rq-from" value="13:00" step="900"></div><div class="f"><label for="rq-to">To</label><input type="time" id="rq-to" value="17:00" step="900"></div></div>' +
       '<div class="f"><label for="rq-reason">Note for the office (optional)</label><textarea id="rq-reason" maxlength="1000" placeholder="Anything the office should know"></textarea></div>' +
+      '<div class="f"><label>Attach a file (optional)</label><input type="file" id="rq-file" accept="image/*,application/pdf" multiple hidden><button type="button" class="btn block" id="rq-file-btn">Attach a photo or PDF</button><div id="rq-file-list"></div></div>' +
       '<div class="summary" id="rq-sum"></div><p class="form-error" id="rq-err" role="alert"></p>' +
       '<button type="submit" class="btn primary block" id="rq-go">Send request</button></form>');
     var f = $('#req-form');
+    ATT.files = [];
+    function attDraw() { $('#rq-file-list').innerHTML = attListHtml(); $('#rq-file-btn').hidden = ATT.files.length >= ATT.max; }
+    $('#rq-file-btn').addEventListener('click', function () { $('#rq-file').click(); });
+    $('#rq-file').addEventListener('change', function () {
+      var inp = $('#rq-file'), er = $('#rq-err'); er.textContent = '';
+      Array.prototype.forEach.call(inp.files || [], function (fl) {
+        if (ATT.files.length >= ATT.max) { er.textContent = 'You can attach up to ' + ATT.max + ' files.'; return; }
+        if (!(/^image\//.test(fl.type) || fl.type === 'application/pdf')) { er.textContent = '“' + fl.name + '” isn’t a photo or a PDF.'; return; }
+        if (fl.size > ATT.bytes * (/^image\//.test(fl.type) ? 4 : 1)) { er.textContent = '“' + fl.name + '” is too big.'; return; }
+        ATT.files.push({ name: fl.name, size: fl.size, type: fl.type, blob: fl });
+      });
+      inp.value = ''; attDraw();
+    });
+    $('#rq-file-list').addEventListener('click', function (ev) { var rb = ev.target.closest && ev.target.closest('[data-act="att-rm"]'); if (!rb) return; ev.stopPropagation(); ATT.files.splice(+rb.dataset.i, 1); attDraw(); });
     function mode() { var c = $('input[name="rqm"]:checked', f); return c ? c.value : 'full'; }
     function pol() { var id = $('#rq-pol').value; return pols.filter(function (p) { return p.id === id; })[0]; }
     function upd() {
@@ -1777,12 +1857,13 @@
       var m = mode(), s = $('#rq-start').value, e = m === 'custom' ? s : $('#rq-end').value;
       var r = { pol: $('#rq-pol').value, start: s, end: e, mode: m, from: m === 'custom' ? $('#rq-from').value.slice(0, 5) : '', to: m === 'custom' ? $('#rq-to').value.slice(0, 5) : '', reason: $('#rq-reason').value.trim() };
       if (!s || !e || e < s) { $('#rq-err').textContent = MSG.BAD_DATES; return; }
-      var btn = $('#rq-go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#rq-err').textContent = '';
-      A.call({ a: 'to.request', req: r }).then(function (j) {
+      var btn = $('#rq-go'); btn.disabled = true; btn.textContent = ATT.files.length ? 'Uploading…' : 'Sending…'; $('#rq-err').textContent = '';
+      (ATT.files.length ? attUploadAll().then(function (fm) { r.files = fm; btn.textContent = 'Sending…'; }) : Promise.resolve()).then(function () { return A.call({ a: 'to.request', req: r }); }).then(function (j) {
         closeSheet(); toast(j.status === 'approved' ? 'Approved. It’s on the office calendar.' : 'Request sent. The office will review it.');
         return refresh(false);
       }, function (er) {
         btn.disabled = false; btn.textContent = 'Send request';
+        if (!er.code) { $('#rq-err').textContent = er.message || 'Could not send. Try again.'; return; }
         $('#rq-err').textContent = er.code === 'NOTICE' ? (er.policy || 'This type') + ' needs ' + er.notice + ' day' + (er.notice === 1 ? '' : 's') + ' notice.' :
           er.code === 'MAX_RUN' ? (er.policy || 'This type') + ' can be at most ' + (er.maxRunMh != null ? hrsT(er.maxRunMh) : dy(er.maxRun)) + ' at a time.' :
           er.code === 'OVERLAP' ? MSG.OVERLAP + ' (' + fRange(er.start, er.end) + ')' : er.code === 'ADMIN_ONLY' ? 'This type is only for admins.' : msg(er);
@@ -2458,6 +2539,7 @@
     else if (act === 'ann') { S.annOpen[id] = !S.annOpen[id]; renderHub(); }
     else if (act === 'cat') { S.docCat = b.dataset.cat; renderHub(); }
     else if (act === 'new-req') openRequest();
+    else if (act === 'att-view') attView(b);
     else if (act === 'override-req') openOverride();
     else if (act === 'open-doc') { e.preventDefault(); openDoc(b.dataset.title, b.dataset.url, b.dataset.preview); }
     else if (act === 'doc-close') closeDoc();
