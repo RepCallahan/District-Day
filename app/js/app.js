@@ -72,16 +72,30 @@
     if (m) return 'https://drive.google.com/file/d/' + m[1] + '/preview' + rk;
     return '';
   }
+  /* v28.5: for a share link to one PDF in Dropbox, the address its contents can be read from (Dropbox does not allow its own
+     page inside another page). '' for anything else. Same rule as dropboxPdfUrl in the Office Hub and on the office server: keep them the same. */
+  function dropboxPdfUrl(raw) {
+    var m = String(raw || '').trim().match(/^https:\/\/(?:www\.)?dropbox\.com(\/(?:scl\/fi|s)\/[^?#]+\.pdf)(?:\?([^#]*))?(?:#.*)?$/i);
+    if (!m) return '';
+    var keep = (m[2] || '').split('&').filter(function (p) { return p && !/^(dl|raw)=/i.test(p); });
+    return 'https://dl.dropboxusercontent.com' + m[1] + '?' + keep.concat('dl=1').join('&');
+  }
+  function isDropboxUrl(u) { return /^\s*https:\/\/(?:www\.)?dropbox\.com\//i.test(u || ''); }
   function isDriveUrl(u) { return /https:\/\/(?:www\.)?(?:docs|drive)\.google\.com\//i.test(u || ''); }
   function openDoc(title, url, preview) {
     url = String(url || ''); preview = preview || previewUrl(url);
+    var pdf = dropboxPdfUrl(url);
     var wrap = $('#doc-wrap'), frame = $('#doc-frame'), fb = $('#doc-fallback'), drive = $('#doc-drive'), fl = $('#doc-fallback-link');
     if (!wrap) { if (url) window.open(url, '_blank', 'noopener'); return; }
     $('#doc-title').textContent = title || 'Document';
-    var extLabel = isDriveUrl(url) ? 'Open in Drive' : 'Open in Browser';
+    var extLabel = isDriveUrl(url) ? 'Open in Drive' : isDropboxUrl(url) ? 'Open in Dropbox' : 'Open in Browser';
+    drive.onclick = null;   // v28.5: "Save or share" from an earlier file no longer sticks to this button
     drive.textContent = extLabel; drive.href = url || preview || '#';
     fl.textContent = extLabel; fl.href = url || preview || '#';
-    if (preview) {
+    PdfView.close();
+    if (pdf) {
+      fb.hidden = true; frame.hidden = true; frame.removeAttribute('src'); PdfView.open($('#doc-pdf'), pdf, url);
+    } else if (preview) {
       fb.hidden = true; frame.hidden = false; frame.src = preview;
     } else {
       frame.hidden = true; frame.removeAttribute('src'); fb.hidden = false;
@@ -90,6 +104,7 @@
   }
   function closeDoc() {
     var wrap = $('#doc-wrap'), frame = $('#doc-frame');
+    PdfView.close();
     if (frame) { frame.removeAttribute('src'); frame.hidden = false; }
     if ($('#doc-fallback')) $('#doc-fallback').hidden = true;
     if (wrap) wrap.hidden = true;

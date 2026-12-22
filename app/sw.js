@@ -1,13 +1,14 @@
 /* Office Hub phone v28: offline shell. Office data (the Callahan Office server) and routing are never cached here;
    the app keeps its own last-saved copy (including the finalized District Day) on the phone. */
-var CACHE = 'office-hub-phone-v28-12';
+var CACHE = 'office-hub-phone-v28-13';
 var TILES = 'office-hub-tiles-v1';
 var TILE_MAX = 600;
 var SHELL = [
-  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=28.4', 'js/config.js?v=28.0', 'js/update-lock.js?v=6', 'js/problem-report.js?v=20261219a', 'js/api.js?v=28.0', 'js/app.js?v=28.4',
+  './', 'index.html', 'manifest.webmanifest', 'css/app.css?v=28.5', 'js/config.js?v=28.5', 'js/update-lock.js?v=6', 'js/problem-report.js?v=20261219a', 'js/api.js?v=28.0', 'js/pdf-view.js?v=28.5', 'js/app.js?v=28.5',
   'img/apple-touch-icon.png?v=1', 'img/icon-192.png?v=1', 'img/icon-192.png', 'img/icon-urgent-192.png', 'img/icon-512.png', 'img/wi-seal-loader.png'
 ];
-/* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened. */
+/* Map libraries (~1.2 MB) are not precached; they load only when the District Day tab is opened.
+   The PDF library (js/pdfjs) is the same: it loads the first time a Dropbox document is opened. */
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return Promise.all(SHELL.map(function (u) { return c.add(u).catch(function () {}); })); }).then(function () { return self.skipWaiting(); }));
 });
