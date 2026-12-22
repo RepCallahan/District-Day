@@ -1,4 +1,4 @@
-/* v28.5: shows a PDF inside the app's document viewer (used for Dropbox links).
+/* v28.5: shows a PDF inside the app's document viewer (used for Dropbox links; v28.6: also signed copies, handed over as bytes).
    The file goes straight from Dropbox to the phone; nothing is stored.
    Pages are drawn with PDF.js (js/pdfjs), loaded only when a PDF is opened.
    Pinch, double tap, or the − and + buttons to zoom. Same idea as js/pdf-view.js in the Office Hub, made for touch. */
@@ -45,6 +45,12 @@
       m.appendChild(button('btn primary', 'Try again', function () { open(v.box, url, link); }));
     } else {
       m.appendChild(el('strong', null, 'This document can’t be shown here.'));
+      if (!link) {   // v28.6: a signed copy
+        m.appendChild(el('p', null, 'You can still open it with Save or share.'));
+        v.box.textContent = '';
+        v.box.appendChild(m);
+        return;
+      }
       m.appendChild(el('p', null, why === 'link' ? 'The Dropbox link may be limited to certain people, or it may have been removed.' : 'You can still read it in Dropbox.'));
       var a = el('a', 'btn primary', 'Open in Dropbox');
       a.href = link; a.target = '_blank'; a.rel = 'noopener noreferrer';
@@ -58,6 +64,7 @@
     return String.fromCharCode.apply(null, bytes.subarray(0, 1024)).indexOf('%PDF-') >= 0;
   }
 
+  /* url: an address to read the PDF from, or the PDF itself (bytes) */
   function open(box, url, link) {
     close();
     var v = current = { box: box, abort: new AbortController(), zoom: 1 }, why = 'connection';
@@ -65,7 +72,7 @@
     box.textContent = '';
     box.appendChild(el('div', 'pdf-note', 'Opening document…'));
     var lib = import(LIB + 'pdf.min.mjs');
-    var file = fetch(url, { signal: v.abort.signal, credentials: 'omit', referrerPolicy: 'no-referrer' }).then(function (r) {
+    var file = url instanceof Uint8Array ? Promise.resolve(url.slice()) : fetch(url, { signal: v.abort.signal, credentials: 'omit', referrerPolicy: 'no-referrer' }).then(function (r) {
       if (!r.ok) { why = r.status >= 500 ? 'connection' : 'link'; throw new Error('HTTP ' + r.status); }
       return r.arrayBuffer();
     });

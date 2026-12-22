@@ -82,9 +82,9 @@
   }
   function isDropboxUrl(u) { return /^\s*https:\/\/(?:www\.)?dropbox\.com\//i.test(u || ''); }
   function isDriveUrl(u) { return /https:\/\/(?:www\.)?(?:docs|drive)\.google\.com\//i.test(u || ''); }
-  function openDoc(title, url, preview) {
+  function openDoc(title, url, preview, bytes) {   // bytes: a PDF already on the phone (v28.6)
     url = String(url || ''); preview = preview || previewUrl(url);
-    var pdf = dropboxPdfUrl(url);
+    var pdf = bytes || dropboxPdfUrl(url);
     var wrap = $('#doc-wrap'), frame = $('#doc-frame'), fb = $('#doc-fallback'), drive = $('#doc-drive'), fl = $('#doc-fallback-link');
     if (!wrap) { if (url) window.open(url, '_blank', 'noopener'); return; }
     $('#doc-title').textContent = title || 'Document';
@@ -1637,10 +1637,16 @@
   }
   function viewSigned(docId, v, title) {
     toast('Opening your signed copy…');
-    A.call({ a: 'doc.file', docId: docId, v: v, kind: 'pdf' }, { timeout: 45000 }).then(function (j) {
+    A.call({ a: 'doc.file', docId: docId, v: v, kind: 'pdf', full: 1 }, { timeout: 45000 }).then(function (j) {
       var bin = atob(j.b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
       var blob = new Blob([arr], { type: j.type === 'text/html' ? 'text/html' : 'application/pdf' }), url = URL.createObjectURL(blob);   // v27: a signed record page (Cloudflare signing) is text/html
-      openDoc('Signed: ' + title, '', url);
+      if (j.type === 'text/html') {   // a record page: smaller margins, so it fits the phone. The stored copy is not changed
+        var page = new TextDecoder().decode(arr).replace('</head>', '<style>body{margin:24px 16px!important}div{max-width:100%}</style></head>');
+        openDoc('Signed: ' + title, '', URL.createObjectURL(new Blob([page], { type: 'text/html' })));
+      } else {
+        openDoc('Signed: ' + title, '', '', arr);   // v28.6: the whole document, then the signature page, drawn to fit the screen
+        if (/^Signature page - /.test(j.name || '')) toast('Only the signature page could be opened.');
+      }
       var drive = $('#doc-drive');
       drive.textContent = 'Save or share'; drive.removeAttribute('href');
       drive.onclick = function (ev) {
