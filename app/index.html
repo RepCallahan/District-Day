@@ -15,7 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png?v=1">
 <link rel="icon" type="image/png" sizes="192x192" href="img/icon-192.png?v=1">
-<link rel="stylesheet" href="css/app.css?v=28.4">
+<link rel="stylesheet" href="css/app.css?v=28.5">
 <style>
   /* Loading screen: same as Office Hub (seal + ring) */
   #app-loader { position: fixed; inset: 0; z-index: 4000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -116,6 +116,7 @@
     <a id="doc-drive" class="btn small" target="_blank" rel="noopener">Open in Drive</a>
   </div>
   <iframe id="doc-frame" title="Document" allow="fullscreen" referrerpolicy="no-referrer-when-downgrade"></iframe>
+  <div id="doc-pdf" class="doc-pdf" hidden></div>
   <div id="doc-fallback" class="doc-fallback" hidden>
     <p>This file can’t be previewed in the app.</p>
     <a id="doc-fallback-link" class="btn primary" target="_blank" rel="noopener">Open in Drive</a>
@@ -126,9 +127,10 @@
 <script src="js/update-lock.js?v=6"></script>
 <script>window.__officeApp="Phone app";try{Object.defineProperty(window,"__officeWho",{get:function(){try{var m=window.OHPApi&&window.OHPApi.ls("me");return m&&m.name||""}catch(e){return ""}}})}catch(e){}</script>
 <script src="js/problem-report.js?v=20261219a"></script>
-<script src="js/config.js?v=28.0"></script>
+<script src="js/config.js?v=28.5"></script>
 <script src="js/api.js?v=28.0"></script>
-<script src="js/app.js?v=28.4"></script>
+<script src="js/pdf-view.js?v=28.5"></script>
+<script src="js/app.js?v=28.5"></script>
 <script>
   /* v13: stop double-tap zoom (and pinch zoom) on iPhone Safari and the Home Screen app.
      Single taps, scrolling, the signature pad and the map keep working as before. */

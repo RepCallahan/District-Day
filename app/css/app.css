@@ -239,13 +239,26 @@ details.office-link > summary { cursor: pointer; }
 .doc-wrap { position: fixed; inset: 0; z-index: 2500; background: #0f1928; display: flex; flex-direction: column; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
 .doc-wrap[hidden] { display: none !important; }
 .doc-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #1b365d; color: #fff; min-height: 52px; }
-.doc-bar h2 { flex: 1; font-size: 16px; font-weight: 650; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-bar h2 { flex: 1; color: #fff; font-size: 16px; font-weight: 650; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-bar .icon-btn { color: #fff; background: transparent; border: 0; }
 .doc-bar .btn.small { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.28); flex: 0 0 auto; }
 .doc-wrap iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 .doc-fallback { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff; padding: 24px; text-align: center; }
 .doc-fallback[hidden] { display: none !important; }
 .doc-fallback p { margin: 0; color: rgba(255,255,255,.85); }
+/* v28.5: Dropbox PDFs inside the viewer */
+.doc-wrap iframe[hidden], .doc-pdf[hidden] { display: none; }
+.doc-pdf { flex: 1; min-height: 0; position: relative; background: #e8eaed; }
+.pdf-scroll { position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y; outline: none; }
+.pdf-pages { transform-origin: 0 0; }
+.pdf-page { display: block; margin: 0 auto; background: #fff; touch-action: pan-x pan-y; }
+.pdf-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.pdf-zoom button { appearance: none; width: 48px; height: 44px; padding: 0; border: 0; background: none; color: var(--navy); font: inherit; font-size: 22px; line-height: 1; touch-action: manipulation; }
+.pdf-zoom button + button { border-left: 1px solid var(--line); }
+.pdf-zoom button:active { background: var(--bg); }
+.pdf-note { height: 100%; white-space: normal; font-size: 15px; font-weight: 400; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; color: var(--muted); }
+.pdf-note strong { color: var(--navy); font-size: 17px; }
+.pdf-note p { margin: 0 0 6px; }
 body.doc-open { overflow: hidden; }
 
 .link-btn { appearance: none; background: none; border: 0; padding: 0; margin: 8px 2px 0; font: inherit; font-size: 13px; font-weight: 650; color: var(--navy); cursor: pointer; }
